@@ -1,42 +1,61 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, fmtSize, isImage, rawUrl } from "./derive";
+import { Md } from "./ChatView";
+import { api, fileKind, fmtSize, langOf, rawUrl } from "./derive";
+import { Code, PdfView, Table } from "./viewers";
 
 type Entry = { name: string; dir: boolean; size: number; mtime: number };
 type Sel = { path: string; size: number };
 const TEXT_LIMIT = 1 << 20;
+const TABLE_LIMIT = 20 << 20;
 
-type Content = { path: string; rev: number } & ({ text: string } | { binary: true } | { status: number });
+type Content = { rev: number } & ({ text: string } | { binary: true } | { status: number });
 
 function FilePane({ profile, sel, rev }: { profile: string; sel: Sel; rev: number }) {
   const [content, setContent] = useState<Content>();
-  const image = isImage(sel.path);
+  const [src, setSrc] = useState(false);
+  const [pages, setPages] = useState(0);
+  const kind = fileKind(sel.path);
+  const table = kind === "csv" || kind === "tsv";
+  const limit = src || !table ? TEXT_LIMIT : TABLE_LIMIT;
+  const url = `${rawUrl(profile, sel.path)}?r=${rev}`;
+  const fetches = kind !== "image" && kind !== "pdf" && sel.size <= limit;
   useEffect(() => {
-    if (image || sel.size > TEXT_LIMIT) return;
+    if (!fetches) return;
     let live = true;
-    fetch(rawUrl(profile, sel.path)).then(async (r) => {
+    fetch(url).then(async (r) => {
       const bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
       if (!live) return;
-      const at = { path: sel.path, rev };
-      setContent(!bytes ? { ...at, status: r.status } : bytes.subarray(0, 8192).includes(0) ? { ...at, binary: true }
-        : { ...at, text: new TextDecoder().decode(bytes) });
+      setContent(!bytes ? { rev, status: r.status } : bytes.subarray(0, 8192).includes(0) ? { rev, binary: true }
+        : { rev, text: new TextDecoder().decode(bytes) });
     });
     return () => void (live = false);
-  }, [profile, sel.path, rev]);
+  }, [url, fetches]);
 
-  const cur = content?.path === sel.path && content.rev === rev ? content : undefined;
-  const binary = !image && (sel.size > TEXT_LIMIT || (cur && "binary" in cur));
+  const cur = content?.rev === rev ? content : undefined;
+  const body: ReactNode =
+    kind === "image" ? <div className="preview"><img src={url} alt={sel.path} /></div>
+    : kind === "pdf" ? <PdfView url={url} onPages={setPages} />
+    : kind === "html" && !src ? <iframe className="frame" sandbox="allow-scripts" src={url} title={sel.path} />
+    : sel.size > limit ? <div className="preview dim">too large to preview · {fmtSize(sel.size)}</div>
+    : !cur ? <div />
+    : "status" in cur ? <div className="preview err">not readable ({cur.status}) · deleted, or a link outside the agent folder</div>
+    : "binary" in cur ? <div className="preview dim">binary file · {fmtSize(sel.size)}</div>
+    : src || kind === "text" ? <Code text={cur.text} lang={langOf(sel.path)} />
+    : kind === "markdown" ? <div className="md-file"><Md text={cur.text} /></div>
+    : <Table text={cur.text} sep={kind === "csv" ? "," : "\t"} />;
   return (
-    <div className="scroll file">
+    <div className="file">
       <div className="bar">
-        <span>{sel.path} · {fmtSize(sel.size)}</span>
+        <span className="name">{sel.path} · {fmtSize(sel.size)}{pages ? ` · ${pages} page${pages > 1 ? "s" : ""}` : ""}</span>
+        {(table || kind === "html" || kind === "markdown") && (
+          <span className="tabs">
+            <button className={`tab ${src ? "" : "active"}`} onClick={() => setSrc(false)}>{table ? "table" : "preview"}</button>
+            <button className={`tab ${src ? "active" : ""}`} onClick={() => setSrc(true)}>source</button>
+          </span>
+        )}
         <a href={rawUrl(profile, sel.path, true)}>Download</a>
       </div>
-      {image ? <div className="preview"><img src={`${rawUrl(profile, sel.path)}?r=${rev}`} alt={sel.path} /></div>
-        : binary ? <div className="preview dim">binary file · {fmtSize(sel.size)}</div>
-        : cur && "status" in cur ? <div className="preview err">not readable ({cur.status}) · deleted, or a link outside the agent folder</div>
-        : cur && "text" in cur && (
-          <pre className="raw numbered">{cur.text.replace(/\n$/, "").split("\n").map((l, i) => <span key={i} className="ln">{l || " "}</span>)}</pre>
-        )}
+      {body}
     </div>
   );
 }
@@ -85,7 +104,7 @@ export function FilesView({ profile }: { profile: string }) {
         <div className="side-head"><span>agent folder · {profile}</span><button title="refresh" onClick={refresh}>↻</button></div>
         {tree("", 0)}
       </nav>
-      {sel ? <FilePane profile={profile} sel={sel} rev={rev} />
+      {sel ? <FilePane key={sel.path} profile={profile} sel={sel} rev={rev} />
         : <div className="dim empty pad">select a file to view it.</div>}
     </div>
   );

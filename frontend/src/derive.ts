@@ -60,6 +60,59 @@ export const timeOf = (ts?: number) => (ts ? new Date(ts * 1000).toTimeString().
 
 export const isImage = (name: string) => /\.(png|jpe?g|gif|webp|svg)$/i.test(name);
 
+export type FileKind = "image" | "pdf" | "html" | "csv" | "tsv" | "markdown" | "text";
+/** Lower-case extension of the last path segment ("" when it has none). */
+const extOf = (path: string) => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
+const KINDS: Record<string, FileKind> = { pdf: "pdf", html: "html", htm: "html", csv: "csv", tsv: "tsv", md: "markdown", markdown: "markdown" };
+export const fileKind = (path: string): FileKind => (isImage(path) ? "image" : KINDS[extOf(path)] ?? "text");
+
+const LANGS: Record<string, string> = Object.fromEntries(
+  ("python:py javascript:js,mjs,cjs,jsx typescript:ts,tsx json:json,jsonl yaml:yml,yaml ini:toml,ini,cfg,conf bash:sh,bash,zsh " +
+    "sql:sql css:css xml:xml,svg,html,htm markdown:md,markdown diff:diff,patch go:go rust:rs ruby:rb java:java c:c,h cpp:cpp,hpp " +
+    "r:r lua:lua php:php kotlin:kt swift:swift").split(" ").flatMap((s) => {
+    const [lang, exts] = s.split(":");
+    return exts.split(",").map((e) => [e, lang]);
+  }));
+/** highlight.js language for a file name; null = plain text (no auto-detection). */
+export function langOf(path: string): string | null {
+  const n = path.slice(path.lastIndexOf("/") + 1);
+  if (/^\.env(\..+)?$/.test(n)) return "bash";
+  if (n === "Dockerfile" || n === "Makefile") return n.toLowerCase();
+  return LANGS[extOf(path)] ?? null;
+}
+
+/** Split highlight.js HTML into per-line HTML, closing open spans at each line end and reopening them on the next. */
+export function highlightLines(html: string) {
+  const open: string[] = [];
+  return html.split("\n").map((line) => {
+    const out = open.join("") + line;
+    for (const [tag] of line.matchAll(/<span[^>]*>|<\/span>/g)) tag === "</span>" ? open.pop() : open.push(tag);
+    return out + "</span>".repeat(open.length);
+  });
+}
+
+/** RFC 4180 rows (quotes, "" escapes, newlines in quotes, CRLF), padded to the widest row. */
+export function parseDelimited(text: string, sep: string) {
+  const rows: string[][] = [];
+  let row: string[] = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c !== '"') f += c;
+      else if (text[i + 1] === '"') (f += c), i++;
+      else q = false;
+    } else if (c === '"') q = true;
+    else if (c === sep) row.push(f), (f = "");
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(f), rows.push(row), (row = []), (f = "");
+    } else f += c;
+  }
+  if (f || row.length) row.push(f), rows.push(row);
+  const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  return rows.map((r) => (r.length < w ? r.concat(Array(w - r.length).fill("")) : r));
+}
+
 export const api = (profile: string) => `/api/p/${encodeURIComponent(profile)}`;
 
 export const rawUrl = (profile: string, path: string, download = false) =>

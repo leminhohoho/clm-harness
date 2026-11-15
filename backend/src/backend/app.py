@@ -26,7 +26,6 @@ TOOL = {"type": "function", "function": {
                    "required": ["code"]},
 }}
 FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash"
-RAW_HEADERS = {"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"}
 
 
 def default_model(model_id: str):
@@ -157,7 +156,9 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
         p = inside(profiles.get(name), path)
         if not p.is_file():
             raise HTTPException(404)
-        return FileResponse(p, headers=RAW_HEADERS, filename=p.name if download else None)
+        csp = "sandbox allow-scripts" if p.suffix.lower() in (".html", ".htm") else "sandbox"
+        headers = {"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff"}
+        return FileResponse(p, headers=headers, filename=p.name if download else None)
 
     @app.websocket("/ws")
     async def ws_messages(sock: WebSocket):

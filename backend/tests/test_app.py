@@ -133,7 +133,8 @@ def test_raw_and_tree_routes(data, tmp_path):
         assert [e["name"] for e in c.get("/api/p/a/tree?path=sub").json()] == ["x.html"]
         r = c.get("/api/p/a/raw/sub/x.html")
         assert r.text == "<script>alert(1)</script>"
-        assert r.headers["content-security-policy"] == "sandbox" and r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["content-security-policy"] == "sandbox allow-scripts" and r.headers["x-content-type-options"] == "nosniff"
+        assert c.get("/api/p/a/raw/B.txt").headers["content-security-policy"] == "sandbox"
         assert "content-disposition" not in r.headers
         assert c.get("/api/p/a/raw/B.txt?download=1").headers["content-disposition"].startswith("attachment")
         for bad in ["raw/..%2F..%2Fsecret", "raw/link", "raw/outdir/secret", "raw/sub", "raw/nope",

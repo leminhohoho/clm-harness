@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatItems, contextEdits, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, isImage, mergeEvents, notifyBody, openedIds, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
+import { chatItems, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
 
 describe("formatters", () => {
   test("tokens", () => {
@@ -101,6 +101,39 @@ test("firstIndex counts down for rows older than the first live seq only", () =>
 test("images are recognised by extension, case-insensitively", () => {
   expect(["a.png", "B.JPG", "c.jpeg", "d.gif", "e.webp", "f.svg"].every(isImage)).toBe(true);
   expect(["a.csv", "png", "x.png.txt", "y.svgz"].some(isImage)).toBe(false);
+});
+
+test("fileKind picks a viewer by extension, case-insensitively, ignoring folders", () => {
+  const kinds = ["a/b.PNG", "r.pdf", "x.htm", "d/x.HTML", "t.csv", "t.tsv", "R.md", "n.markdown", "a.py", "pdf", "x.pdf.txt", "csv.d/f"].map(fileKind);
+  expect(kinds).toEqual(["image", "pdf", "html", "html", "csv", "tsv", "markdown", "markdown", "text", "text", "text", "text"]);
+});
+
+test("langOf maps names and extensions to highlight.js languages, unknown → null", () => {
+  const langs = ["a/b.py", "c.TOML", "d.jsonl", "e.tsx", "f.yml", "g.sh", ".env", "x/.env.local", "Dockerfile", "Makefile", "h.html", "notes.txt", "README", "py"].map(langOf);
+  expect(langs).toEqual(["python", "ini", "json", "typescript", "yaml", "bash", "bash", "bash", "dockerfile", "makefile", "xml", null, null, null]);
+});
+
+test("highlightLines closes spans at line ends and reopens them on the next line", () => {
+  expect(highlightLines('<span class="s">"""a\nb"""</span>\nx = <span class="n">1</span>')).toEqual([
+    '<span class="s">"""a</span>',
+    '<span class="s">b"""</span>',
+    'x = <span class="n">1</span>',
+  ]);
+  expect(highlightLines('<span class="a">p<span class="b">q\n\nr</span>s</span>&lt;')).toEqual([
+    '<span class="a">p<span class="b">q</span></span>',
+    '<span class="a"><span class="b"></span></span>',
+    '<span class="a"><span class="b">r</span>s</span>&lt;',
+  ]);
+});
+
+test("parseDelimited handles quotes, escaped quotes, newlines in quotes, CRLF and ragged rows", () => {
+  expect(parseDelimited('a,b,c\n"x, y","say ""hi"""\r\n"multi\nline",,3\n', ",")).toEqual([
+    ["a", "b", "c"],
+    ["x, y", 'say "hi"', ""],
+    ["multi\nline", "", "3"],
+  ]);
+  expect(parseDelimited("a\tb\n1\t2\t3", "\t")).toEqual([["a", "b", ""], ["1", "2", "3"]]);
+  expect(parseDelimited("", ",")).toEqual([]);
 });
 
 test("rawUrl encodes each path segment but keeps the slashes", () => {

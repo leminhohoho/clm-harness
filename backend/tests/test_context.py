@@ -50,7 +50,8 @@ def test_empty_file_is_empty_context():
     assert parse("") == [] and parse("\n  \n") == []
 
 
-@pytest.mark.parametrize("text", ["just text", "junk\n[[CTX_TURN 0 role=user]]\nhi", "[[CTX_TURN 0 role=system]]\nx"])
+@pytest.mark.parametrize("text", ["just text", "junk\n[[CTX_TURN 0 role=user]]\nhi", "[[CTX_TURN 0 role=system]]\nx",
+                                  "[[CTX_TURN 0 role=user]]\nhi\n[[CTX_TURN 1 role=assistant]]\nok\n[[CTX_TURN 2 role=user]]\n \n"])
 def test_invalid_text_raises(text):
     with pytest.raises(ParseError):
         parse(text)

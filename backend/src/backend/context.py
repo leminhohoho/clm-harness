@@ -59,6 +59,8 @@ def parse(text: str) -> list[Msg]:
         if role not in ROLES:
             raise ParseError(f"unknown role {role!r} (expected user, assistant or tool)")
         body = body.strip("\n")
+        if role == "user" and not body.strip():
+            raise ParseError("empty user turn (the model API rejects empty user messages)")
         m = _CODE.match(body) if role == "assistant" else None
         msgs.append(Msg(role, _unesc(m[1]), _unesc(m[2])) if m else Msg(role, _unesc(body)))
     # keep a valid chat sequence: fold unanswered tool calls, drop orphan tool results

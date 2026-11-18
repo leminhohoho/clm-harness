@@ -116,7 +116,8 @@ class Agent:
                 self.events.emit("error", text=out)
             receipt = self._sync_edit()
             self.messages.append(call)
-            n = tokens(self.system + render(self.messages) + out, self.base)
+            # the run's output is a tool turn: count it apart so its image markers are not read as assistant text
+            n = tokens(self.system + render(self.messages), self.base) + tokens(out, self.base)
             body = f"{out}\n\n[context] {fmt_tok(n)} / {fmt_tok(self.budget)} tokens ({100 * n // self.budget}%)"
             if until := self.notifier.focus_until():
                 body += f" · focus {int(until - time.time()) // 60}m left"

@@ -43,7 +43,7 @@ Everything reaches you as notifications, delivered after your next tool call or,
 [msg #12 from user · 2 attachments]
 here's the quarterly data, can you check the spike in March?
 attachments: .harness/inbox/12/files/q1.csv (48 KB), .harness/inbox/12/files/chart.png (210 KB)
-[[IMAGE .harness/images/4.png]]
+[[IMAGE .harness/images/4.png]]  ← (example: the image itself)
 [notify] job #7 finished · exit 0 · 2h03m · log .harness/jobs/7/out.log
 [notify] job #7 lost (backend restarted)
 ```

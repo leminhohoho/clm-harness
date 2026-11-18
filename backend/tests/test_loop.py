@@ -233,3 +233,16 @@ async def test_loop_survives_bomb_and_garbage_images(parts, mk, monkeypatch):
     assert "[image unreadable: .harness/images/1.png]" in user and "[image unreadable: .harness/images/2.png]" in user
     assert "[image unreadable: .harness/images/3.png]" in tool
     assert a.messages[-1] == Msg("assistant", "ok")
+
+
+async def test_readout_after_look_counts_the_image(parts, mk):
+    from PIL import Image
+    from backend.context import render, tokens
+    Image.new("RGB", (300, 100)).save(parts.agent / "a.png")  # 40 image tokens
+    a = mk(call("import harness as h\nh.look('a.png')"), say("ok"))
+    parts.notifier.add("[notify] go")
+    await idle_after(a, 2)
+    body = a.messages[2].content
+    out, readout = body.split("\n\n[context] ")
+    want = len("SYSTEM" + render(a.messages[:2])) // 4 + len(out) // 4 + 40
+    assert readout.startswith(f"{want} / ") and tokens(out, parts.agent) == len(out) // 4 + 40

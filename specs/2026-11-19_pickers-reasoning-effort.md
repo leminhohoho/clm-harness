@@ -1,6 +1,6 @@
 # Custom pickers + per-agent reasoning effort — design
 
-Status: draft for approval · 2026-11-19 · mockups: `.superpowers/brainstorm/9683-1795035446/content/pickers-v3.html`
+Status: approved and implemented · 2026-11-19 · branch `feat/pickers-reasoning-effort` · mockups: `.superpowers/brainstorm/9683-1795035446/content/pickers-v3.html`
 
 ## 1. Intent
 
@@ -69,11 +69,11 @@ clm-harness/
 │                           # models filter, check (ok / refused / no-reasoning / gateway-down, cache), PATCH/POST persist effort
 └── frontend/src/
     ├── Picker.tsx          # NEW: generic popover picker (optional filter input, groups, meta, keyboard, flip, outside-click)
-    ├── Dialogs.tsx         # ModelInput → Picker (combobox); + EffortPicker + check/rollback logic; both dialogs send effort
-    ├── Sidebar.tsx         # agent row subtitle: "<model> · <level>" when a level is set
-    ├── derive.ts           # Profile.effort; EFFORTS list; pure filterModels(list, query) → grouped rows; rollback(saved, refused)
-    ├── derive.test.ts      # + filterModels grouping/matching, rollback target
-    └── theme.css           # + .picker/.pop/.opt/.grp/.foot styles; − .model-in select
+    ├── Dialogs.tsx         # ModelInput → ModelPicker (combobox) + Reasoning Picker; useModelEffort: check/rollback; both dialogs send effort
+    ├── Sidebar.tsx         # agent row subtitle: "<level> · <model>" when a level is set
+    ├── derive.ts           # Profile.effort; EFFORTS; modelOptions(list, q) → grouped rows; fmtCtx; rollback(saved, refused); agentSub
+    ├── derive.test.ts      # + modelOptions grouping/matching, fmtCtx, rollback target, agentSub
+    └── theme.css           # + .picker/.pk-* styles, .note/.spin; − .model-in select
 ```
 
 ## 5. Design
@@ -105,11 +105,11 @@ clm-harness/
 - Refused level `L`: `rollback(saved.effort, L)` returns `saved.effort`, or `null` when `saved.effort === L`. The model choice stays. The rolled-back value is a change like any other, so it is checked too. If the saved level is also refused for the new model, the second rollback lands on `null`, which always works, so the loop ends after at most two checks. The warning names the final level. `rollback()` lives in `derive.ts` as a pure function so it can be tested.
 - Save is disabled while `checking`, and enabled when something changed and the state is `ok | soft | unknown`, or the level is `default`.
 
-**Sidebar.** The agent row subtitle reads `deepseek/deepseek-v4.1-flash · high` when a level is set, and just the model when it is default. This is what makes the level visible, which is the "for clarity" goal.
+**Sidebar.** The agent row subtitle reads `high · deepseek/deepseek-v4.1-flash` when a level is set, and just the model when it is default. This is what makes the level visible, which is the "for clarity" goal. (Level first: see §7.)
 
 **Picker.tsx.**
-- Props: `value`, `options: {value, label, meta?, group?}[]`, `onChange`, `filter?: boolean` (combobox: the input is the trigger and free text is allowed), `placeholder?`.
-- The popover is `position:absolute` and anchored to the nearest `.row` when `wide` (the model list spans the row), otherwise to its field. It flips above when `getBoundingClientRect().bottom + height > innerHeight`.
+- Props: `value`, `onChange`, `options?: {value, label, meta?, group?}[]`, `filter?: (q) => Option[]` (combobox: the input is the trigger, free text is allowed), `foot?: (shown) => string`, `wide?`.
+- The popover is portalled to `<body>` with `position: fixed`. It spans the nearest `.row` when `wide` (the model list), otherwise its field, and flips above when there's less than 240 px below and more room above (§7).
 - Highlighted row is `surface-2`, the selected row is `accent-bg` with ✓, and matches in the filter are accent-bold.
 - Esc handler calls `stopPropagation` so the app-level Esc doesn't close the dialog.
 
@@ -121,3 +121,14 @@ clm-harness/
 - The model list hides `/messages`-only models (the Claude ones). A typed id is still accepted as before.
 - Picker on phones: same popover inside the full-screen sheet. No separate bottom-sheet variant.
 - The level is not shown in trace usage cards; only the sidebar subtitle and the settings dialog show it.
+
+## 7. Builder's calls (made while implementing; check these)
+
+- **Sidebar order:** the level comes first (`high · deepseek/…`), not `<model> · <level>`. With the full id in the 300 px sidebar, an ending level was always cut off, which defeated the point.
+- **Popover placement:** the list is `position: fixed` and portalled to `<body>`. Inside the dialog it would have been clipped by the modal's `overflow-y: auto`, and inside a `<label>` clicks would re-trigger the label's control. Any outside scroll or resize closes it. Vertically it anchors to the field; horizontally it spans the `.row` (model) or the field (reasoning).
+- **Combobox text:** focusing the model field selects the current id, so typing replaces it. Typed text is committed only on Enter or leaving the field, never on each keystroke, so a level check doesn't fire per character. Leaving with an empty field keeps the old model. Esc discards the typed text.
+- **Context length:** `262144 → 262k`, `1000000 → 1M`, `1050000 → 1.1M` (decimal, `fmtCtx`).
+- **No-slash ids** (`gpt-5.4`, …) are grouped under `other`.
+- **Phones:** the Model field takes its own line; Reasoning and Save share the next one. Picker text is 16 px so iOS doesn't zoom.
+- **Check results:** an unknown model comes back from the gateway as a 400 without `param: reasoning_effort`, so it counts as "couldn't check" (`gateway 400: Model … is not supported on this endpoint.`), not as a refusal.
+- **Chromium quirk:** recent Chromes return a Promise from `scrollIntoView`, so an effect must not return its result (`void`). Otherwise React crashes on cleanup.

@@ -255,3 +255,18 @@ def test_patch_profile_model(data):
         c.post("/api/p/a/messages", data={"text": "x"})
         assert wait(lambda: events(data / "a", "usage"))
         assert events(data / "a", "usage")[0]["model"] == "x/new"
+
+
+def test_trigger_routes(data, monkeypatch):
+    with client(data) as c:
+        c.post("/api/profiles", json={"name": "a"})
+        a = data / "a"
+        monkeypatch.setenv("HARNESS_DIR", str(a / ".harness"))
+        i = harness.at("1h", "check loss")
+        assert wait(lambda: (a / f".harness/triggers/{i}/status.json").exists())
+        [t] = c.get("/api/p/a/triggers").json()
+        assert t["id"] == i and t["note"] == "check loss" and t["status"] == "active" and t["next"] > time.time()
+        assert c.delete("/api/p/a/triggers/99").status_code == 404
+        assert c.delete(f"/api/p/a/triggers/{i}").status_code == 204
+        assert wait(lambda: c.get("/api/p/a/triggers").json()[0]["status"] == "cancelled")
+        assert wait(lambda: any("cancelled by user" in e["text"] for e in events(a, "notification")))

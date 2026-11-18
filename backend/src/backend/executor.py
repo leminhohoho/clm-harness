@@ -10,6 +10,7 @@ from pathlib import Path
 import harness
 from harness import start_job, write_json
 
+from . import images
 from .events import Events
 from .metrics import Metrics
 from .notify import Notifier, fmt_dur, job_stub, lost_stub
@@ -62,9 +63,18 @@ class Executor:
         write_json(self.jobs / str(jid) / "meta.json", m)
         return m
 
-    def _output(self, jid: int) -> str:
+    def _marks(self, jid: int) -> tuple[str, list[str]]:
+        """(log without image marker lines, marker lines), markers normalized."""
         p = self.jobs / str(jid) / "out.log"
-        return truncate(p.read_text(errors="replace")) if p.exists() else ""
+        rest, marks = images.split(p.read_text(errors="replace")) if p.exists() else ("", [])
+        images.normalize_markers(marks, self.agent)
+        return rest, marks
+
+    def _output(self, jid: int) -> str:
+        """Truncated log with the image markers hoisted after it (they survive truncation)."""
+        rest, marks = self._marks(jid)
+        self._update(jid, shown=len(marks))
+        return "\n".join([truncate(rest).rstrip("\n"), *marks]) if marks else truncate(rest)
 
     def _exit(self, jid: int) -> tuple[int, float] | None:
         p = self.jobs / str(jid) / "exit"
@@ -158,7 +168,8 @@ class Executor:
                 self.running.discard(jid)
                 m = self._update(jid, status="finished", exit=ex[0], end=ex[1])
                 self.events.emit("job_update", id=jid, status="finished", exit=ex[0])
-                self.notifier.add(job_stub(jid, ex[0], ex[1] - m["start"]))
+                marks = self._marks(jid)[1][m.get("shown", 0):]  # looked at after the detach result
+                self.notifier.add("\n".join([job_stub(jid, ex[0], ex[1] - m["start"]), *marks]))
                 changed = True
         if changed:
             self._sync_count()

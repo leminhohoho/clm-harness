@@ -173,3 +173,19 @@ def test_missing_inbox_files_fall_back_to_stub(tmp_path):
     shutil.rmtree(tmp_path / "inbox" / "3")
     n.end_focus()
     assert n.deliver() == ["[msg #4 from user · 0 attachments]\nd"]
+
+
+def test_inlined_message_shows_image_attachments(tmp_path):
+    from PIL import Image
+    hdir = tmp_path / ".harness"
+    d = _msg(hdir, 3, "see", [("notes.txt", 5)])
+    Image.new("RGB", (2000, 50)).save(d / "files/shot.png")
+    m = (d / "message.json").read_text().replace('["notes.txt"]', '["notes.txt", "shot.png"]')
+    (d / "message.json").write_text(m)
+    n = _notifier(hdir)
+    n.add(msg_stub(3, 3, 2), msg=3)
+    lines = n.deliver()[0].split("\n")
+    assert lines[2].startswith("attachments: .harness/inbox/3/files/notes.txt (5 B), .harness/inbox/3/files/shot.png")
+    assert lines[3:] == ["[[IMAGE .harness/images/1.png]]"]
+    with Image.open(hdir / "images/1.png") as im:
+        assert im.size == (1568, 39)

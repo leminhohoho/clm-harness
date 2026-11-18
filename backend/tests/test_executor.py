@@ -77,6 +77,20 @@ async def test_killed_job_is_not_notified(parts):
     assert not parts.notifier.has_pending()
 
 
+async def test_deleted_job_folders_dont_break_polling(parts):
+    import os, shutil, signal
+    e = ex(parts)
+    old = harness.spawn("sleep 30")
+    e.poll()
+    os.killpg(meta(parts, old)["pid"], signal.SIGTERM)
+    shutil.rmtree(parts.hdir / "jobs")  # the agent wipes its own job history
+    e.poll()
+    assert [u["status"] for u in parts.of("job_update")] == ["running", "lost"]
+    assert harness.spawn("exit 0") == old  # ids restart; the reused id is still discovered
+    assert await until(parts.notifier.has_pending, tick=e.poll)
+
+
+
 async def test_kill_all_kills_running_jobs(parts):
     import os
     e = ex(parts)

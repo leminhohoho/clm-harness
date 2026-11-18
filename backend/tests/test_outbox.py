@@ -5,12 +5,23 @@ from backend.outbox import Outbox
 def test_tail_consumes_only_complete_lines(tmp_path):
     p, st = tmp_path / "x.jsonl", State(tmp_path / "s.json")
     assert tail(p, st, "pos") == []
-    p.write_text('{"a": 1}\n{"a": 2}\n{"a"')
-    assert tail(p, st, "pos") == [{"a": 1}, {"a": 2}]
+    p.write_text('{"ts": 1}\n{"ts": 2}\n{"ts"')
+    assert tail(p, st, "pos") == [{"ts": 1}, {"ts": 2}]
     assert tail(p, st, "pos") == []
     with open(p, "a") as f:
         f.write(': 3}\n')
-    assert tail(p, State(tmp_path / "s.json"), "pos") == [{"a": 3}]
+    assert tail(p, State(tmp_path / "s.json"), "pos") == [{"ts": 3}]
+
+
+def test_tail_survives_rewritten_file(tmp_path):
+    p, st = tmp_path / "x.jsonl", State(tmp_path / "s.json")
+    p.write_text('{"ts": 1, "t": "long original"}\n{"ts": 2, "t": "long original"}\n')
+    assert len(tail(p, st, "x")) == 2
+    p.write_text('{"ts": 1, "t": "cut"}\n{"ts": 2, "t": "cut"}\n{"ts": 3, "t": "new"}\n')  # shorter
+    assert tail(p, st, "x") == [{"ts": 3, "t": "new"}]
+    with open(p, "a") as f:
+        f.write('{"ts": 4, "t": "next"}\n')
+    assert tail(p, st, "x") == [{"ts": 4, "t": "next"}]
 
 
 def ob(parts):

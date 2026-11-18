@@ -130,13 +130,12 @@ class Executor:
         self._sync_count()
 
     def poll(self) -> None:
-        if not self.jobs.exists():
-            return
+        ids = {int(d.name) for d in self.jobs.iterdir() if d.name.isdigit()} if self.jobs.exists() else set()
+        self.known &= ids  # the agent may delete job folders; their ids are then reused
         changed = False
-        for d in self.jobs.iterdir():
-            if not d.name.isdigit() or int(d.name) in self.known or not (d / "meta.json").exists():
+        for jid in sorted(ids - self.known):
+            if not (self.jobs / str(jid) / "meta.json").exists():
                 continue
-            jid = int(d.name)
             self.known.add(jid)
             m = self._meta(jid)
             if m["status"] == "running":
@@ -144,7 +143,13 @@ class Executor:
                 self.events.emit("job_update", id=jid, status="running", cmd=m["cmd"])
                 changed = True
         for jid in sorted(self.running - self.fg):
-            m = self._meta(jid)
+            try:
+                m = self._meta(jid)
+            except FileNotFoundError:  # job folder deleted by the agent
+                self.running.discard(jid)
+                self.events.emit("job_update", id=jid, status="lost")
+                changed = True
+                continue
             if m["status"] == "killed":
                 self.running.discard(jid)
                 self.events.emit("job_update", id=jid, status="killed")

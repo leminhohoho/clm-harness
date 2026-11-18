@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import time
+import zlib
 from pathlib import Path
 
 from harness import append_jsonl, write_json
@@ -24,19 +26,31 @@ class State:
 
 
 def tail(path: Path, state: State, key: str) -> list[dict]:
-    """New complete JSONL rows since the byte offset persisted under state[key]."""
-    pos = state.data.get(key, 0)
-    if not path.exists() or path.stat().st_size <= pos:
+    """New complete JSONL rows since the byte offset in state[key].
+
+    state[key + "_last"] = [length, crc32, max ts] of the consumed line ending at that offset. If it no longer matches,
+    the agent rewrote the file: rescan it and keep only rows newer than every row already consumed."""
+    if not path.exists():
         return []
+    pos, (n, crc, hw) = state.data.get(key, 0), state.data.get(key + "_last", (0, 0, 0))
     with open(path, "rb") as f:
-        f.seek(pos)
+        f.seek(pos - n)
         data = f.read()
+        moved = pos > os.fstat(f.fileno()).st_size or zlib.crc32(data[:n]) != crc
+        if moved:
+            f.seek(0)
+            data, pos = f.read(), 0
+        else:
+            data = data[n:]
     end = data.rfind(b"\n") + 1
     if not end:
         return []
-    state.data[key] = pos + end
+    chunk = data[:end]
+    rows = [r for r in (json.loads(l) for l in chunk.splitlines() if l.strip()) if not moved or r["ts"] > hw]
+    line = chunk[chunk.rfind(b"\n", 0, end - 1) + 1:]
+    state.data[key], state.data[key + "_last"] = pos + end, [len(line), zlib.crc32(line), max([hw] + [r["ts"] for r in rows])]
     state.save()
-    return [json.loads(l) for l in data[:end].splitlines() if l.strip()]
+    return rows
 
 
 class Events:

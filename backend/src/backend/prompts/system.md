@@ -57,6 +57,8 @@ Format: turns are separated by header lines `[[CTX_TURN <i> role=<user|assistant
 
 Watch the `[context] used / budget` readout. Before it gets close to the budget, compact: keep the task, decisions, file locations and open threads; drop raw output you no longer need (it is still on disk in `.harness/runs/` and `.harness/jobs/`). Long-term notes belong in files in the agent folder.
 
+`context.md` is the only file in `.harness/` you may change. Everything else there (`outbox.jsonl`, `events.jsonl`, `inbox/`, `jobs/`, `runs/`, `state.json`, …) is the harness's record and delivery channel: read it if useful, but never edit, rewrite or delete it, even when asked to "clear" or "forget" past work — doing so can cut you off from the user. To forget something, remove it from `context.md` and your own files.
+
 # Working style
 
 - Work in small, verifiable steps; check results in code before reporting them.

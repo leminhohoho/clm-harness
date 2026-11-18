@@ -41,6 +41,8 @@ class Triggers:
         self.tasks: dict[int, asyncio.Task] = {}
         self.procs: dict[int, asyncio.subprocess.Process] = {}
         self.results: dict[int, int] = {}
+        self.bad: set[int] = set()  # ids whose last step raised (logged once)
+        self.finished: set[int] = set()  # done/expired/cancelled: never re-read
 
     def list(self) -> list[dict]:
         return trigger_list(self.root.parent)
@@ -57,15 +59,23 @@ class Triggers:
         for d in self.root.iterdir() if self.root.is_dir() else []:
             if not d.name.isdigit():
                 continue
-            ids.add(int(d.name))
+            tid = int(d.name)
+            ids.add(tid)
+            if tid in self.finished:
+                continue
             try:
-                self._step(int(d.name), d)
+                self._step(tid, d)
+                self.bad.discard(tid)
             except Exception:
-                log.exception("trigger %s", d)
+                if tid not in self.bad:  # log a broken trigger once, not every poll
+                    self.bad.add(tid)
+                    log.exception("trigger %s", d)
         for tid in set(self.tasks) - ids:  # folder deleted
             self._drop(tid)
         for tid in set(self.results) - ids:
             self.results.pop(tid)
+        self.bad &= ids
+        self.finished &= ids
 
     # --- one trigger -------------------------------------------------------
     def _step(self, tid: int, d: Path) -> None:
@@ -79,6 +89,7 @@ class Triggers:
             st = self._save(tid, d, {"next": self._first(spec), "last": None, "fires": 0, "status": "active",
                                      "last_exit": None})
         if st["status"] != "active":
+            self.finished.add(tid)
             return
         now, kind, label = self.now(), spec["kind"], f'[notify] trigger #{tid} · "{spec["note"]}"'
         if (d / "cancelled").exists():
@@ -131,6 +142,8 @@ class Triggers:
 
     def _save(self, tid: int, d: Path, st: dict) -> dict:
         write_json(d / "status.json", st)
+        if st["status"] != "active":
+            self.finished.add(tid)
         self.events.emit("trigger_update", id=tid, status=st["status"], fires=st["fires"])
         return st
 

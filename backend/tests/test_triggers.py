@@ -143,14 +143,29 @@ async def test_cancel_by_agent_is_silent_and_by_user_notifies(parts, clock):
 
 async def test_cancel_kills_inflight_check(parts, clock):
     tr = make(parts, clock)
-    i = h.when("sleep 30; touch done", "x", every="10s")
-    tr.poll()
-    clock.t += 11
+    i = h.when("sleep 1; touch done", "x", every="10s")
     tr.poll()
     await asyncio.sleep(0.2)
     h.cancel(i)
     tr.poll()
     assert status(parts, i)["status"] == "cancelled" and not tr.procs
+    await asyncio.sleep(1.5)
+    assert not (parts.agent / "done").exists()
+
+
+async def test_bad_trigger_logs_once_and_finished_are_skipped(parts, clock, caplog):
+    tr = make(parts, clock)
+    (parts.hdir / "triggers" / "7").mkdir(parents=True)
+    (parts.hdir / "triggers" / "7" / "spec.json").write_text("{bad")
+    i = h.at("1m", "once")
+    clock.t += 3600
+    for _ in range(3):
+        tr.poll()
+    assert len([r for r in caplog.records if "trigger" in r.getMessage()]) == 1
+    assert status(parts, i)["status"] == "done"
+    (parts.hdir / "triggers" / str(i) / "status.json").write_text(json.dumps(status(parts, i) | {"status": "active"}))
+    tr.poll()
+    assert len(notes(parts)) == 1  # finished trigger is not re-read
 
 
 async def test_corrupted_and_deleted_folders_do_not_break_poll(parts, clock):

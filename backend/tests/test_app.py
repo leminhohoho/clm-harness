@@ -31,7 +31,7 @@ def data(tmp_path, monkeypatch):
 
 
 def client(data, *script):
-    return TestClient(create_app(data, lambda model_id: FakeModel(*script)))
+    return TestClient(create_app(data, lambda model_id, effort: FakeModel(*script)))
 
 
 def events(agent, type=None):
@@ -42,7 +42,7 @@ def events(agent, type=None):
 
 def test_message_flow_and_ws_backlog(data):
     with client(data, say("hello there")) as c:
-        assert c.post("/api/profiles", json={"name": "a"}).json() == {"name": "a", "model": "m", "state": "idle"}
+        assert c.post("/api/profiles", json={"name": "a"}).json() == {"name": "a", "model": "m", "effort": None, "state": "idle"}
         a = data / "a"
         assert (a / "pyproject.toml").exists()  # agent folder initialised as uv project
         r = c.post("/api/p/a/messages", data={"text": "see attached"}, files=[("files", ("a.csv", b"1,2"))])
@@ -69,14 +69,16 @@ def test_profiles_crud_and_validation(data):
     (data / "old").mkdir()
     (data / "old/profile.json").write_text('{"model": "x/old", "created": 1}')
     with client(data) as c:
-        assert c.get("/api/profiles").json() == [{"name": "old", "model": "x/old", "state": "idle"}]
+        assert c.get("/api/profiles").json() == [{"name": "old", "model": "x/old", "effort": None, "state": "idle"}]
         for bad in ["Bad", "-x", "a" * 33, "a/b", "", ".."]:
             assert c.post("/api/profiles", json={"name": bad}).status_code == 422, bad
-        assert c.post("/api/profiles", json={"name": "b_2", "model": "x/y"}).status_code == 200
+        assert c.post("/api/profiles", json={"name": "b_2", "model": "x/y", "effort": "low"}).status_code == 200
+        assert c.post("/api/profiles", json={"name": "c", "effort": "bogus"}).status_code == 422
         assert c.post("/api/profiles", json={"name": "b_2"}).status_code == 409
         assert c.post("/api/profiles", json={"name": "stray"}).status_code == 409
         assert [p["name"] for p in c.get("/api/profiles").json()] == ["b_2", "old"]
         assert json.loads((data / "b_2/profile.json").read_text())["model"] == "x/y"
+        assert json.loads((data / "b_2/profile.json").read_text())["effort"] == "low"
         assert c.delete("/api/profiles/old").status_code == 200
         assert not (data / "old").exists()
         assert [p["name"] for p in c.get("/api/profiles").json()] == ["b_2"]
@@ -159,29 +161,92 @@ def test_ws_unknown_profile_closes_4404(data):
         assert e.value.code == 4404
 
 
+CHAT = ["/chat/completions"]
+MODELS = [{"id": "deepseek/a", "name": "A", "context_length": 1000, "supported_endpoints": CHAT, "object": "model"},
+          {"id": "claude-x", "name": "X", "context_length": 9, "supported_endpoints": ["/messages"]},
+          {"id": "z/b", "name": "B", "context_length": 5, "supported_endpoints": ["/messages", *CHAT]}]
+
+
 class Gateway(BaseHTTPRequestHandler):
+    posts: list[dict] = []
+
+    def reply(self, code, body):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
     def do_GET(self):
         ok = self.path == "/v1/models" and self.headers["User-Agent"].startswith("clm-harness")
-        body = json.dumps({"data": [{"id": i} for i in ["deepseek/a", "claude-x", "gpt-5", "z/b"]]}).encode()
-        self.send_response(200 if ok else 403)
-        self.end_headers()
-        self.wfile.write(body)
+        self.reply(200 if ok else 403, {"data": MODELS})
+
+    def do_POST(self):
+        """/chat/completions: deepseek/a reasons, z/quiet never does, z/refuse can't turn thinking off, z/boom is down."""
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Gateway.posts.append(req)
+        m, e = req["model"], req.get("reasoning_effort")
+        if self.path != "/v1/chat/completions" or not self.headers["User-Agent"].startswith("clm-harness"):
+            return self.reply(403, {})
+        if m == "z/boom":
+            return self.reply(500, {"error": {"message": "upstream down"}})
+        if m == "z/refuse" and e == "off":
+            return self.reply(400, {"error": {"message": f'Model "{m}" does not support reasoning_effort "off".',
+                                              "type": "invalid_request_error", "param": "reasoning_effort"}})
+        rt = 0 if m == "z/quiet" or e == "off" else 1
+        self.reply(200, {"choices": [{"message": {"content": "h"}}],
+                         "usage": {"completion_tokens": 1, "completion_tokens_details": {"reasoning_tokens": rt}}})
 
     def log_message(self, *a):
         pass
 
 
-def test_models_route_lists_all_and_caches(data, monkeypatch):
+@pytest.fixture
+def gateway(monkeypatch):
+    srv = HTTPServer(("127.0.0.1", 0), Gateway)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
+    Gateway.posts = []
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_models_route_lists_chat_models_and_caches(data, monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")  # nothing listens: gateway down
     with client(data) as c:
         assert c.get("/api/models").json() == []
         srv = HTTPServer(("127.0.0.1", 0), Gateway)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
-        assert c.get("/api/models").json() == ["deepseek/a", "claude-x", "gpt-5", "z/b"]
+        want = [{"id": "deepseek/a", "name": "A", "context_length": 1000}, {"id": "z/b", "name": "B", "context_length": 5}]
+        assert c.get("/api/models").json() == want  # /messages-only models dropped
         srv.shutdown()
         srv.server_close()
-        assert c.get("/api/models").json() == ["deepseek/a", "claude-x", "gpt-5", "z/b"]  # cached after first success
+        assert c.get("/api/models").json() == want  # cached after first success
+
+
+def test_check_effort_route(data, gateway):
+    with client(data) as c:
+        chk = lambda m, e: c.post("/api/models/check", json={"model": m, "effort": e})
+        assert chk("deepseek/a", "high").json() == {"ok": True, "reasoning": True}
+        assert Gateway.posts[-1]["max_tokens"] == 1 and Gateway.posts[-1]["reasoning_effort"] == "high"
+        assert chk("z/quiet", "low").json() == {"ok": True, "reasoning": False}
+        assert chk("z/refuse", "off").json() == {"ok": False, "error": 'Model "z/refuse" does not support reasoning_effort "off".'}
+        r = chk("z/boom", "high").json()
+        assert r["ok"] is None and "500" in r["error"]
+        assert chk("deepseek/a", None).status_code == 422 and chk("deepseek/a", "bogus").status_code == 422
+        n = len(Gateway.posts)
+        assert chk("deepseek/a", "high").json() == {"ok": True, "reasoning": True}
+        assert chk("z/refuse", "off").json()["ok"] is False
+        assert len(Gateway.posts) == n  # definitive answers are cached
+        chk("z/boom", "high")
+        assert len(Gateway.posts) == n + 1  # "couldn't check" is not
+
+
+def test_check_effort_gateway_down(data, monkeypatch):
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    with client(data) as c:
+        r = c.post("/api/models/check", json={"model": "deepseek/a", "effort": "low"}).json()
+        assert r["ok"] is None and r["error"]
 
 
 def test_watcher_reports_opened_and_sub_usage(data):
@@ -251,23 +316,49 @@ def test_events_page_route(data):
         assert c.get("/api/p/nope/events").status_code == 404
 
 
-def test_patch_profile_model(data):
+def test_patch_profile_model_and_effort(data):
     used = []
 
-    def factory(model_id):
-        used.append(model_id)
+    def factory(model_id, effort):
+        used.append((model_id, effort))
         return FakeModel(say("hi"))
     with TestClient(create_app(data, factory)) as c:
         c.post("/api/profiles", json={"name": "a", "model": "x/old"})
         created = json.loads((data / "a/profile.json").read_text())["created"]
         assert c.patch("/api/profiles/a", json={"model": ""}).status_code == 422
+        assert c.patch("/api/profiles/a", json={"model": "x/new", "effort": "bogus"}).status_code == 422
         assert c.patch("/api/profiles/nope", json={"model": "x/new"}).status_code == 404
-        assert c.patch("/api/profiles/a", json={"model": "x/new"}).json() == {"name": "a", "model": "x/new", "state": "idle"}
-        assert json.loads((data / "a/profile.json").read_text()) == {"model": "x/new", "created": created}
-        assert used == ["x/old", "x/new"] and c.get("/api/profiles").json()[0]["model"] == "x/new"
+        assert c.patch("/api/profiles/a", json={"model": "x/new", "effort": "high"}).json() == \
+            {"name": "a", "model": "x/new", "effort": "high", "state": "idle"}
+        assert json.loads((data / "a/profile.json").read_text()) == {"model": "x/new", "created": created, "effort": "high"}
+        assert used == [("x/old", None), ("x/new", "high")] and c.get("/api/profiles").json()[0]["effort"] == "high"
+        assert c.patch("/api/profiles/a", json={"model": "x/new"}).json()["effort"] is None  # omitted = back to default
+        assert used[-1] == ("x/new", None)
         c.post("/api/p/a/messages", data={"text": "x"})
         assert wait(lambda: events(data / "a", "usage"))
         assert events(data / "a", "usage")[0]["model"] == "x/new"
+
+
+def test_effort_survives_restart(data):
+    used = []
+
+    def factory(model_id, effort):
+        used.append(effort)
+        return FakeModel()
+    with TestClient(create_app(data, factory)) as c:
+        c.post("/api/profiles", json={"name": "a", "model": "x/m", "effort": "max"})
+    with TestClient(create_app(data, factory)) as c:
+        assert c.get("/api/profiles").json()[0]["effort"] == "max"
+    assert used == ["max", "max"]
+
+
+def test_default_model_sends_effort_only_when_set(monkeypatch):
+    from langchain_core.messages import HumanMessage
+    from backend.app import default_model
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    payload = lambda m: m.bound._get_request_payload([HumanMessage("hi")], **m.kwargs)
+    assert "reasoning_effort" not in payload(default_model("x/m", None))
+    assert payload(default_model("x/m", "off"))["reasoning_effort"] == "off"
 
 
 def test_trigger_routes(data, monkeypatch):

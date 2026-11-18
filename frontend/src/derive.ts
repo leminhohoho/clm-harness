@@ -32,7 +32,33 @@ export type Usage = Base & {
   type: "usage"; scope: string; model: string; tin: number; tout: number; cached: number; cost: number | null; latency: number;
 };
 
-export type Profile = { name: string; model: string; state: string };
+export const EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+/** Reasoning effort sent to the gateway; null = send nothing (the model's own default). */
+export type Effort = (typeof EFFORTS)[number] | null;
+export type Profile = { name: string; model: string; effort: Effort; state: string };
+/** Sidebar subtitle: the model, led by the reasoning level when one is set (long ids get cut at the end). */
+export const agentSub = (p: Profile) => (p.effort ? `${p.effort} · ${p.model}` : p.model);
+
+export type GatewayModel = { id: string; name?: string | null; context_length?: number | null };
+export type Option = { value: string; label: string; meta?: string; group?: string };
+
+export const fmtCtx = (n?: number | null) =>
+  !n ? "" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`;
+
+/** Picker rows for the models whose id contains `q` (any case), grouped by provider in first-seen order. */
+export function modelOptions(list: GatewayModel[], q: string): Option[] {
+  const groups = new Map<string, Option[]>();
+  for (const m of list) {
+    if (!m.id.toLowerCase().includes(q.toLowerCase())) continue;
+    const i = m.id.indexOf("/"), group = i > 0 ? m.id.slice(0, i) : "other";
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push({ value: m.id, label: m.id.slice(i + 1), meta: fmtCtx(m.context_length), group });
+  }
+  return [...groups.values()].flat();
+}
+
+/** Level to fall back to when `refused` was refused: the saved one, or default when that is what got refused. */
+export const rollback = (saved: Effort, refused: Effort): Effort => (saved === refused ? null : saved);
 
 export type Metrics = {
   type: "metrics";

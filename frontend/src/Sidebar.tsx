@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fmtCost, fmtDur, fmtTok, pct, type Metrics, type Profile } from "./derive";
+import { agentSub, fmtCost, fmtDur, fmtTok, pct, type Metrics, type Profile } from "./derive";
 
 type Live = { m: Metrics; at: number } | null;
 const PALETTE = ["#e17076", "#faa774", "#a695e7", "#7bc862", "#6ec9cb", "#65aadd", "#ee7aae"];
@@ -59,7 +59,7 @@ export function Sidebar(p: {
               <Avatar name={a.name} state={state} />
               <span className="who">
                 <b>{a.name}</b>
-                <span className={working(state) ? "accent" : "dim"}>{working(state) ? `${state}…` : a.model}</span>
+                <span className={working(state) ? "accent" : "dim"}>{working(state) ? `${state}…` : agentSub(a)}</span>
               </span>
               <button className="more" title="agent settings" onClick={(e) => (e.stopPropagation(), p.onSettings(a.name))}>⋯</button>
             </div>

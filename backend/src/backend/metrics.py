@@ -20,7 +20,7 @@ class Metrics:
     def __init__(self, state: State, events: Events, budget: int, prices: dict):
         self.state, self.events, self.budget, self.prices = state, events, budget, prices
         self.agg = {**_AGG, **state.data.get("metrics", {})}
-        self.live = {"state": "idle", "context": 0, "jobs_running": 0}
+        self.live = {"state": "idle", "context": 0, "jobs_running": 0, "focus": None}
         self.started = time.time()
 
     def _changed(self, persist: bool = True) -> None:
@@ -66,5 +66,5 @@ class Metrics:
                        "cache_rate": a["cached"] / a["tin"] if a["tin"] else 0},
             "calls": {"main": a["calls_main"], "sub": a["calls_sub"], "last_latency": a["last_latency"]},
             "runs": {"total": a["runs"], "detached": a["detached"], "jobs_running": l["jobs_running"]},
-            "agent": {"state": l["state"], "uptime": time.time() - self.started},
+            "agent": {"state": l["state"], "uptime": time.time() - self.started, "focus": l["focus"]},
         }

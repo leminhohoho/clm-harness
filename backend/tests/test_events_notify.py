@@ -67,3 +67,87 @@ def test_stub_formats():
     assert msg_stub(12, 3400, 1) == "[notify] msg #12 from user · 3.4k chars · 1 attachment"
     assert msg_stub(1, 5, 2).endswith("· 2 attachments")
     assert job_stub(7, 0, 7380) == "[notify] job #7 finished · exit 0 · 2h03m · log .harness/jobs/7/out.log"
+
+
+def _msg(root, i, text, files=()):
+    from harness import write_json
+    d = root / "inbox" / str(i)
+    (d / "files").mkdir(parents=True)
+    for name, size in files:
+        (d / "files" / name).write_bytes(b"x" * size)
+    write_json(d / "message.json", {"id": i, "text": text, "ts": 0, "attachments": [f[0] for f in files]})
+    return d
+
+
+def _focus(root, until):
+    from harness import write_json
+    write_json(root / "focus.json", {"until": until})
+
+
+def _notifier(tmp_path):
+    return Notifier(tmp_path / "notifications.jsonl", State(tmp_path / "s.json"), Events(tmp_path / "e.jsonl"))
+
+
+def test_message_inlined_out_of_focus_and_marked_opened(tmp_path):
+    import time
+    d = _msg(tmp_path, 12, "check March", [("q1.csv", 48 * 1024), ("chart.png", 210 * 1024)])
+    _msg(tmp_path, 13, "")
+    n = _notifier(tmp_path)
+    n.add(msg_stub(12, 11, 2), msg=12)
+    n.add(job_stub(1, 0, 5))
+    n.add(msg_stub(13, 0, 0), msg=13)
+    out = n.deliver()
+    assert out[0] == ("[msg #12 from user · 2 attachments]\ncheck March\nattachments: "
+                      ".harness/inbox/12/files/q1.csv (48 KB), .harness/inbox/12/files/chart.png (210 KB)")
+    assert out[1] == job_stub(1, 0, 5)
+    assert out[2] == "[msg #13 from user · 0 attachments]"
+    assert (d / "opened").exists()
+    _focus(tmp_path, time.time() - 1)  # expired focus = normal
+    _msg(tmp_path, 14, "hi")
+    n.add(msg_stub(14, 2, 0), msg=14)
+    assert n.deliver() == ["[msg #14 from user · 0 attachments]\nhi"]
+
+
+def test_inline_text_capped(tmp_path):
+    _msg(tmp_path, 1, "a" * 4000 + "b" * 9400)
+    n = _notifier(tmp_path)
+    n.add(msg_stub(1, 13400, 0), msg=1)
+    body = n.deliver()[0].split("\n")
+    assert body[1] == "a" * 4000 + "… 9.4k more chars · h.inbox[1].text"
+
+
+def test_focus_stubs_then_end_requeues_unopened_once(tmp_path):
+    import time
+    for i in (1, 2):
+        _msg(tmp_path, i, f"text {i}")
+    _focus(tmp_path, time.time() + 600)
+    n = _notifier(tmp_path)
+    assert n.focus_until() > time.time()
+    n.add(msg_stub(1, 6, 0), msg=1)
+    n.add(msg_stub(2, 6, 0), msg=2)
+    assert n.deliver() == [msg_stub(1, 6, 0), msg_stub(2, 6, 0)]
+    assert not (tmp_path / "inbox" / "1" / "opened").exists()
+    (tmp_path / "inbox" / "2" / "opened").touch()  # agent read #2 itself
+    n.end_focus()
+    assert not (tmp_path / "focus.json").exists()
+    assert n.deliver() == ["[msg #1 from user · 0 attachments]\ntext 1"]
+    n.end_focus()
+    assert not n.has_pending()
+
+
+def test_focus_expiry_seen_by_deliver_requeues(tmp_path):
+    import time
+    _msg(tmp_path, 1, "hello")
+    _focus(tmp_path, time.time() + 600)
+    n = _notifier(tmp_path)
+    n.add(msg_stub(1, 5, 0), msg=1)
+    assert n.deliver() == [msg_stub(1, 5, 0)]
+    _focus(tmp_path, time.time() - 1)
+    assert n.focus_until() is None and n.has_pending()  # expiry ends focus and re-queues
+    assert n.deliver() == ["[msg #1 from user · 0 attachments]\nhello"]
+    (tmp_path / "focus.json").unlink(missing_ok=True)
+    _focus(tmp_path, time.time() + 600)
+    n.add(msg_stub(1, 5, 0), msg=1)  # hypothetical second row, already opened
+    n.deliver()
+    (tmp_path / "focus.json").unlink()  # h.focus(0)
+    assert n.focus_until() is None and not n.has_pending()

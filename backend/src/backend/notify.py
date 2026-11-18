@@ -1,5 +1,6 @@
 """Notification log with a persisted delivery cursor (state.json `delivered`)."""
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +31,13 @@ def job_stub(i: int, code: int, dur: float) -> str:
     return f"[notify] job #{i} finished · exit {code} · {fmt_dur(dur)} · log .harness/jobs/{i}/out.log"
 
 
+CAP = 4000
+
+
+def fmt_size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{round(n / 1024)} KB" if n >= 1024 else f"{n} B"
+
+
 def lost_stub(i: int) -> str:
     return f"[notify] job #{i} lost (backend restarted)"
 
@@ -54,9 +62,57 @@ class Notifier:
     def has_pending(self) -> bool:
         return bool(self.pending)
 
+    def focus_until(self) -> float | None:
+        """End time while focused. Seeing focus over (expired or removed) with stubbed messages ends it."""
+        try:
+            until = json.loads((self.path.parent / "focus.json").read_text())["until"]
+        except (OSError, ValueError, KeyError, TypeError):
+            until = None
+        if until is not None and until > time.time():
+            return until
+        if until is not None or self.state.data.get("stubbed"):
+            self.end_focus()
+        return None
+
+    def end_focus(self) -> None:
+        """Drop the focus file and re-queue (once) each message stubbed during focus that is still unopened."""
+        (self.path.parent / "focus.json").unlink(missing_ok=True)
+        ids = self.state.data.pop("stubbed", [])
+        self.state.save()
+        for i in ids:
+            if not (self.path.parent / "inbox" / str(i) / "opened").exists():
+                m = json.loads((self.path.parent / "inbox" / str(i) / "message.json").read_text())
+                self.add(msg_stub(i, len(m["text"]), len(m["attachments"])), msg=i)
+
+    def _inline(self, i: int) -> str:
+        d = self.path.parent / "inbox" / str(i)
+        m = json.loads((d / "message.json").read_text())
+        (d / "opened").touch()
+        names = m["attachments"]
+        lines = [f"[msg #{i} from user · {len(names)} attachment{'' if len(names) == 1 else 's'}]"]
+        if text := m["text"]:
+            more = f"… {fmt_chars(len(text) - CAP).replace(' chars', ' more chars')} · h.inbox[{i}].text"
+            lines.append(text if len(text) <= CAP else text[:CAP] + more)
+        if names:
+            lines.append("attachments: " + ", ".join(
+                f".harness/inbox/{i}/files/{n} ({fmt_size((d / 'files' / n).stat().st_size)})" for n in names))
+        return "\n".join(lines)
+
     def deliver(self) -> list[str]:
+        focused = self.focus_until() is not None
         rows, self.pending = self.pending, []
-        if rows:
-            self.state.data["delivered"] = rows[-1]["seq"]
-            self.state.save()
-        return [r["text"] for r in rows]
+        if not rows:
+            return []
+        out = []
+        for r in rows:
+            i = r.get("msg")
+            if i is None:
+                out.append(r["text"])
+            elif focused:
+                self.state.data.setdefault("stubbed", []).append(i)
+                out.append(r["text"])
+            else:
+                out.append(self._inline(i))
+        self.state.data["delivered"] = rows[-1]["seq"]
+        self.state.save()
+        return out

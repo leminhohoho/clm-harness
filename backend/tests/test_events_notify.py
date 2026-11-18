@@ -187,3 +187,38 @@ def test_inlined_message_shows_image_attachments(tmp_path):
     lines = n.deliver()[0].split("\n")
     assert lines[2].startswith("attachments: .harness/inbox/3/files/notes.txt (5 B), .harness/inbox/3/files/shot.png")
     assert lines[3:] == ["[[IMAGE .harness/images/1.png]]"]
+
+
+def test_events_page_annotates_agent_message_reply(tmp_path):
+    ev = Events(tmp_path / "events.jsonl")
+    ev.emit("agent_message", id=1, text="", files=[], html="<input name=a>")
+    ev.emit("agent_message", id=2, text="", files=[], html="<input name=a>")
+    ev.emit("user_message", id=5, text="a → x", attachments=[], reply_to=1, data={"a": "x"})
+    r = ev.emit("message_replied", id=1, msg=5, data={"a": "x"})
+    rows = ev.page(None, 10, {"agent_message"})["events"]
+    assert rows[0]["reply"] == {"msg": 5, "data": {"a": "x"}, "ts": r["ts"]}
+    assert "reply" not in rows[1]
+
+
+def _reply(root, i, sid, text, data):
+    from harness import write_json
+    d = _msg(root, i, text)
+    write_json(d / "message.json", {"id": i, "text": text, "ts": 0, "attachments": [], "reply_to": sid, "data": data})
+    return d
+
+
+def test_reply_stub_and_inline(tmp_path):
+    import time
+    from backend.notify import reply_stub
+    assert reply_stub(31, 12, 3) == "[notify] msg #31 from user · reply to send #12 · 3 fields"
+    assert reply_stub(31, 12, 1).endswith("· 1 field")
+    _reply(tmp_path, 31, 12, "Size → M\nColor → red", {"size": "M", "color": "red"})
+    n = _notifier(tmp_path)
+    n.add(reply_stub(31, 12, 2), msg=31)
+    assert n.deliver() == ["[msg #31 from user · reply to send #12]\nSize → M\nColor → red"]
+    _reply(tmp_path, 32, 12, "x", {"a": 1})
+    _focus(tmp_path, time.time() + 60)
+    n.add(reply_stub(32, 12, 1), msg=32)
+    assert n.deliver() == [reply_stub(32, 12, 1)]
+    _focus(tmp_path, time.time() - 1)
+    assert n.deliver() == ["[msg #32 from user · reply to send #12]\nx"]  # requeued with reply stub, then inlined

@@ -270,3 +270,34 @@ def test_trigger_routes(data, monkeypatch):
         assert c.delete(f"/api/p/a/triggers/{i}").status_code == 204
         assert wait(lambda: c.get("/api/p/a/triggers").json()[0]["status"] == "cancelled")
         assert wait(lambda: any("cancelled by user" in e["text"] for e in events(a, "notification")))
+
+
+def test_reply_route(data):
+    with client(data) as c:
+        c.post("/api/profiles", json={"name": "a"})
+        a = data / "a"
+        outbox(a, 1, "pick")
+        assert wait(lambda: events(a, "agent_message"))
+        assert c.post("/api/p/a/replies/9", json={"data": {}, "text": ""}).status_code == 404
+        r = c.post("/api/p/a/replies/1", json={"data": {"size": "M", "tags": ["a", "b"]}, "text": "Size → M"})
+        assert r.status_code == 200 and r.json() == {"id": 1}
+        m = json.loads((a / ".harness/inbox/1/message.json").read_text())
+        assert (m["text"], m["attachments"], m["reply_to"], m["data"]) == ("Size → M", [], 1, {"size": "M", "tags": ["a", "b"]})
+        rep = json.loads((a / ".harness/outbox/1/reply.json").read_text())
+        assert (rep["msg"], rep["data"]) == (1, {"size": "M", "tags": ["a", "b"]})
+        u = events(a, "user_message")[0]
+        assert (u["reply_to"], u["data"], u["text"]) == (1, m["data"], "Size → M")
+        assert events(a, "message_replied")[0]["id"] == 1 and events(a, "message_replied")[0]["msg"] == 1
+        assert events(a, "notification")[0]["text"] == "[notify] msg #1 from user · reply to send #1 · 2 fields"
+        assert c.post("/api/p/a/replies/1", json={"data": {"size": "S"}, "text": ""}).status_code == 409
+        assert len(events(a, "user_message")) == 1
+        page = c.get("/api/p/a/events?types=agent_message").json()["events"]
+        assert page[0]["reply"]["msg"] == 1
+
+
+def test_reply_text_falls_back_to_fields(data):
+    with client(data) as c:
+        c.post("/api/profiles", json={"name": "a"})
+        outbox(data / "a", 1, "pick")
+        c.post("/api/p/a/replies/1", json={"data": {"size": "M", "ok": True}, "text": ""})
+        assert json.loads((data / "a/.harness/inbox/1/message.json").read_text())["text"] == "size: M\nok: True"

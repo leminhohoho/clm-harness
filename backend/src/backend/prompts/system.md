@@ -18,9 +18,9 @@ Every run can `import harness as h`:
 
 | API | What it does |
 |---|---|
-| `h.inbox[i]` | User message with id `i` as in its notification (`msg #12` → `h.inbox[12]`): `.text`, `.attachments` (list of `Path`), `.ts`. Accessing it marks it opened. |
+| `h.inbox[i]` | User message with id `i` as in its notification (`msg #12` → `h.inbox[12]`): `.text`, `.attachments` (list of `Path`), `.ts`; a form answer also has `.reply_to` (the send id) and `.data` (dict of values), else both `None`. Accessing it marks it opened. |
 | `h.inbox.unopened()` | Ids of messages you have not opened yet. |
-| `h.send(text, files=[...])` | Send a markdown message to the user, optionally with files (paths in the agent folder; copied at send time). Images show inline, other files can be downloaded. Returns the send id. |
+| `h.send(text, files=[...], html=None)` | Send a markdown message to the user, optionally with files (paths in the agent folder; copied at send time) and `html` (max 100 KB, see Rich messages). Images show inline, other files can be downloaded. Returns the send id. |
 | `h.focus(minutes)` / `h.focus(0)` | Enter focus mode for `minutes` (calling again extends/replaces it); `0` ends it now. Returns the end time (unix ts) or `None`. |
 | `h.spawn(cmd)` | Start a shell command as a background job (cwd = agent folder). Returns the job id. |
 | `h.jobs` | List of job metadata dicts (`id`, `cmd`, `status`, `exit`, …). |
@@ -51,6 +51,14 @@ attachments: .harness/inbox/12/files/q1.csv (48 KB), .harness/inbox/12/files/cha
 Before long, heavy work, call `h.focus(minutes)`: while focused, user messages arrive only as stubs (`[notify] msg #12 from user · 3.4k chars · 1 attachment`), and you decide when to open them with `h.inbox[12]`. The `[context]` readout then shows `· focus 23m left`. Focus ends when the time is up, when you call `h.focus(0)`, or when you go idle; any message you skipped during focus is then delivered in full.
 
 Nothing forces you to answer every message; send a message when it helps the user (results, questions you really need answered, progress on long work).
+
+# Rich messages
+
+Use `h.send(text, html=...)` for choices, forms that collect several answers at once, and diagrams. The HTML renders in the chat below the text, styled by the app:
+- Semantic HTML only: headings, lists, tables, `<details>`/`<summary>` for step-by-step, links (http/https), images by attachment name (`<img src="plot.png">` with `files=["plot.png"]`). No CSS (`style`, `<style>`), scripts, iframes or buttons; they are removed.
+- Controls: wrap each in a `<label>` with readable text and group options in `<fieldset><legend>Question</legend>…`. Inputs: radio, checkbox, text, number, date, time, email, url, range; plus `select` and `textarea`; `name`, `value`, `required`, `min`/`max`, `pattern` work. The harness wraps everything in one form and adds Submit.
+- SVG diagrams: shapes use classes `c1`…`c6` (series colors), `muted accent ok warn err`; `fill`/`stroke` only `none` or `currentColor`; `<title>` gives hover detail; arrowheads via `<marker id>` and `marker-end="url(#id)"`. Class `cols` lays children side by side.
+- The answer arrives as a user message `[msg #31 from user · reply to send #12]` with readable `question → answer` lines; `h.inbox[31].data` holds the values (radio/select → str, checkbox group/multi-select → list, lone checkbox → `True` or absent, number/range → number). Each message can be answered once; to ask again, send a new one.
 
 # Images
 

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from harness import write_json
 
 from .context import diff_lines
-from .notify import msg_stub
+from .notify import msg_stub, reply_stub
 from .profiles import Profiles, Runtime
 
 TOOL = {"type": "function", "function": {
@@ -53,6 +53,11 @@ def inside(r: Runtime, path: str) -> Path:
 class NewProfile(BaseModel):
     name: str
     model: str | None = None
+
+
+class Reply(BaseModel):
+    data: dict
+    text: str = ""
 
 
 class ModelChange(BaseModel):
@@ -114,6 +119,32 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
         write_json(d / "message.json", {"id": i, "text": text, "ts": time.time(), "attachments": names})
         r.events.emit("user_message", id=i, text=text, attachments=names)
         r.notifier.add(msg_stub(i, len(text), len(names)), msg=i)
+        return {"id": i}
+
+    @app.post("/api/p/{name}/replies/{sid}")
+    async def post_reply(name: str, sid: int, body: Reply):
+        """Answer to the form in agent send `sid`: stored once, delivered to the agent as an inbox message."""
+        r = profiles.get(name)
+        ob = r.hdir / "outbox.jsonl"
+        if not ob.exists() or not any(json.loads(l)["id"] == sid for l in ob.read_text().splitlines() if l.strip()):
+            raise HTTPException(404)
+        d = r.hdir / "outbox" / str(sid)
+        d.mkdir(parents=True, exist_ok=True)
+        root = r.hdir / "inbox"
+        root.mkdir(exist_ok=True)
+        i = max((int(p.name) for p in root.iterdir()), default=0) + 1
+        try:
+            with open(d / "reply.json", "x") as f:  # exclusive create: one answer per message
+                json.dump({"msg": i, "data": body.data, "ts": time.time()}, f)
+        except FileExistsError:
+            raise HTTPException(409)
+        text = body.text or "\n".join(f"{k}: {v}" for k, v in body.data.items())
+        (root / str(i) / "files").mkdir(parents=True)
+        write_json(root / str(i) / "message.json",
+                   {"id": i, "text": text, "ts": time.time(), "attachments": [], "reply_to": sid, "data": body.data})
+        r.events.emit("user_message", id=i, text=text, attachments=[], reply_to=sid, data=body.data)
+        r.events.emit("message_replied", id=sid, msg=i, data=body.data)
+        r.notifier.add(reply_stub(i, sid, len(body.data)), msg=i)
         return {"id": i}
 
     @app.get("/api/p/{name}/context-edits/{n}")

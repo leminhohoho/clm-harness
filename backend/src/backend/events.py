@@ -76,14 +76,18 @@ class Events:
         return [e for e in read_jsonl(self.path) if e["seq"] > seq]
 
     def page(self, before: int | None, limit: int, types: set[str] | None) -> dict:
-        """Last `limit` events with seq < before (matching `types`), ascending; user_message rows get `opened`."""
+        """Last `limit` events with seq < before (matching `types`), ascending; user_message rows get `opened`,
+        answered agent_message rows get `reply` {msg, data, ts}."""
         rows = read_jsonl(self.path)
         opened = {e["id"] for e in rows if e["type"] == "message_opened"}
+        replies = {e["id"]: {"msg": e["msg"], "data": e["data"], "ts": e["ts"]} for e in rows if e["type"] == "message_replied"}
         hits = [e for e in rows if (before is None or e["seq"] < before) and (types is None or e["type"] in types)]
         out = hits[-limit:]
         for e in out:
             if e["type"] == "user_message":
                 e["opened"] = e["id"] in opened
+            elif e["type"] == "agent_message" and e["id"] in replies:
+                e["reply"] = replies[e["id"]]
         return {"events": out, "more": len(hits) > len(out)}
 
     def subscribe(self) -> asyncio.Queue:

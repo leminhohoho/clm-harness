@@ -46,6 +46,8 @@ class Message:
     text: str
     attachments: list[Path]
     ts: float
+    reply_to: int | None = None  # send id this message answers (form reply)
+    data: dict | None = None  # submitted form values of a reply
 
 
 class Inbox:
@@ -55,7 +57,8 @@ class Inbox:
             raise KeyError(i)
         m = _read_json(d / "message.json")
         (d / "opened").touch()
-        return Message(i, m["text"], [d / "files" / n for n in m["attachments"]], m["ts"])
+        return Message(i, m["text"], [d / "files" / n for n in m["attachments"]], m["ts"],
+                       m.get("reply_to"), m.get("data"))
 
     def unopened(self) -> list[int]:
         root = _dir() / "inbox"
@@ -69,8 +72,16 @@ inbox = Inbox()
 
 # --- outbox ----------------------------------------------------------------
 
-def send(text: str, files: list[str | Path] | None = None) -> int:
-    """Send a markdown message to the user, optionally with files (copied now; later edits don't change it)."""
+HTML_CAP = 100 * 1024
+
+
+def send(text: str = "", files: list[str | Path] | None = None, html: str | None = None) -> int:
+    """Send a markdown message to the user, optionally with files (copied now; later edits don't change it)
+    and `html` (semantic HTML rendered below the text; controls become a form whose answer arrives as a message)."""
+    if html is not None and len(html.encode()) > HTML_CAP:
+        raise ValueError(f"html is {len(html.encode())} bytes; the cap is {HTML_CAP}")
+    if not (text or files or html):
+        raise ValueError("send needs text, files or html")
     paths = [Path(p) for p in files or []]
     for p in paths:
         if p.is_dir():
@@ -90,7 +101,10 @@ def send(text: str, files: list[str | Path] | None = None) -> int:
             for p in paths:
                 shutil.copy2(p, d / p.name)
         meta = [{"name": p.name, "size": (d / p.name).stat().st_size} for p in paths]
-        f.write(json.dumps({"id": sid, "ts": time.time(), "text": str(text), "files": meta}) + "\n")
+        row = {"id": sid, "ts": time.time(), "text": str(text), "files": meta}
+        if html:
+            row["html"] = html
+        f.write(json.dumps(row) + "\n")
     return sid
 
 

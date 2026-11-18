@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatItems, splitImages, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
+import { chatItems, splitImages, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, liveReplies, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
 
 describe("formatters", () => {
   test("tokens", () => {
@@ -45,6 +45,18 @@ test("chat shows user and agent messages only; opened from the REST flag or a li
   expect(items.map((i) => [i.type, i.id])).toEqual([["user_message", 1], ["agent_message", 1], ["user_message", 2], ["user_message", 3], ["user_message", 4]]);
   expect(items.map((i) => i.type === "user_message" && i.opened)).toEqual([true, false, false, true, true]);
   expect(items[1]).toMatchObject({ files: [{ name: "a.png", size: 3 }] });
+});
+
+test("chatItems merges live replies into agent rows; paged rows keep theirs", () => {
+  const reply = { msg: 5, data: { a: "x" }, ts: 9 };
+  const evs: Ev[] = [
+    { seq: 1, type: "agent_message", id: 1, text: "", files: [], html: "<input name=a>" },
+    { seq: 2, type: "agent_message", id: 2, text: "", files: [], html: "<input name=a>", reply },
+    { seq: 3, type: "agent_message", id: 3, text: "", files: [], html: "<input name=a>" },
+  ];
+  const live: Ev[] = [{ seq: 10, ts: 9, type: "message_replied", id: 1, msg: 6, data: { a: "y" } }];
+  const items = chatItems(evs, openedIds(live), liveReplies(live));
+  expect(items.map((i) => i.type === "agent_message" && i.reply)).toEqual([{ msg: 6, data: { a: "y" }, ts: 9 }, reply, undefined]);
 });
 
 describe("traceCards", () => {
@@ -218,6 +230,12 @@ describe("notifications", () => {
     const long = notifyBody("word ".repeat(60), []);
     expect(long.endsWith("…")).toBe(true);
     expect(long.length).toBeLessThanOrEqual(141);
+  });
+
+  test("html-only messages: form or message", () => {
+    expect(notifyBody("", [], "<label><input type=radio name=a></label>")).toBe("sent a form");
+    expect(notifyBody("", [], "<svg></svg>")).toBe("sent a message");
+    expect(notifyBody("Pick one", [], "<select name=a></select>")).toBe("Pick one");
   });
 
   test("files: names when there is no text, a count after text", () => {

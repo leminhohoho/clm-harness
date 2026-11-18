@@ -1,7 +1,10 @@
 type Base = { seq: number; ts?: number };
-export type UserMsg = Base & { type: "user_message"; id: number; text: string; attachments: string[]; opened?: boolean };
+export type UserMsg = Base & { type: "user_message"; id: number; text: string; attachments: string[]; opened?: boolean;
+  reply_to?: number; data?: Record<string, unknown> };
 export type FileRef = { name: string; size: number };
-export type AgentMsg = Base & { type: "agent_message"; id: number; text: string; files: FileRef[] };
+/** Answer to an agent message's form: the inbox message id it became, the values, when. */
+export type Reply = { msg: number; data: Record<string, unknown>; ts: number };
+export type AgentMsg = Base & { type: "agent_message"; id: number; text: string; files: FileRef[]; html?: string; reply?: Reply };
 export type ContextEdit = Base & { type: "context_edit"; ok: boolean; receipt: string; before?: number; after?: number; n?: number };
 export type Ev =
   | UserMsg
@@ -15,6 +18,7 @@ export type Ev =
   | (Base & { type: "state"; state: string })
   | Usage
   | (Base & { type: "message_opened"; id: number })
+  | (Base & { type: "message_replied"; id: number; msg: number; data: Record<string, unknown> })
   | (Base & { type: "trigger_update"; id: number; status: string; fires: number })
   | (Base & { type: "error"; text: string });
 
@@ -189,17 +193,19 @@ export function splitImages(text: string): Seg[] {
 }
 
 /** One row of the /ws stream: an agent_message from any agent. */
-export type Push = { agent: string; seq: number; ts: number; text: string; files: FileRef[] };
+export type Push = { agent: string; seq: number; ts: number; text: string; files: FileRef[]; html?: string };
 export type View = { visible: boolean; focused: boolean; agent: string | null; tab: string; pane: "list" | "agent" };
 
 /** Notify unless the user is already looking at that agent's chat. */
 export const shouldNotify = (msg: { agent: string }, v: View) =>
   !(v.visible && v.focused && v.agent === msg.agent && v.tab === "chat" && v.pane === "agent");
 
-/** One-line preview: markdown punctuation stripped, whitespace collapsed, cut at 140 chars; files summarised. */
-export function notifyBody(text: string, files: FileRef[]) {
+/** One-line preview: markdown punctuation stripped, whitespace collapsed, cut at 140 chars; files summarised.
+ * HTML-only messages say "sent a form" (has controls) or "sent a message". */
+export function notifyBody(text: string, files: FileRef[], html?: string) {
   const t = text.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
   const body = t.length > 140 ? `${t.slice(0, 140).trimEnd()}…` : t;
+  if (!body && !files.length && html) return /<(input|select|textarea)\b/i.test(html) ? "sent a form" : "sent a message";
   if (!files.length) return body;
   if (!body) return `📎 ${files.map((f) => f.name).join(", ")}`;
   return `${body} · 📎 ${files.length} file${files.length > 1 ? "s" : ""}`;
@@ -210,9 +216,14 @@ export type ChatItem = (UserMsg & { opened: boolean }) | AgentMsg;
 /** Ids of messages the agent opened, from live message_opened events (paged rows carry their own `opened`). */
 export const openedIds = (events: Ev[]) => new Set(events.flatMap((e) => (e.type === "message_opened" ? [e.id] : [])));
 
-export function chatItems(events: Ev[], opened: Set<number>): ChatItem[] {
+/** Form answers by agent send id, from live message_replied events (paged rows carry their own `reply`). */
+export const liveReplies = (events: Ev[]) =>
+  new Map(events.flatMap((e): [number, Reply][] => (e.type === "message_replied" ? [[e.id, { msg: e.msg, data: e.data, ts: e.ts ?? 0 }]] : [])));
+
+export function chatItems(events: Ev[], opened: Set<number>, replies: Map<number, Reply> = new Map()): ChatItem[] {
   return events.flatMap((e): ChatItem[] =>
-    e.type === "user_message" ? [{ ...e, opened: !!e.opened || opened.has(e.id) }] : e.type === "agent_message" ? [e] : []);
+    e.type === "user_message" ? [{ ...e, opened: !!e.opened || opened.has(e.id) }]
+      : e.type === "agent_message" ? [replies.has(e.id) && !e.reply ? { ...e, reply: replies.get(e.id) } : e] : []);
 }
 
 /** Trace boxes, keyed by the seq of their first event. */

@@ -45,7 +45,7 @@ export function App() {
     const phone = matchMedia("(max-width: 599px)").matches;
     const view = { visible: document.visibilityState === "visible", focused: document.hasFocus(), agent: profile, tab, pane: phone ? pane : "agent" as const };
     if (!shouldNotify(m, view)) return;
-    const n = new Notification(m.agent, { body: notifyBody(m.text, m.files), icon: "/icon-192.png", tag: m.agent });
+    const n = new Notification(m.agent, { body: notifyBody(m.text, m.files, m.html), icon: "/icon-192.png", tag: m.agent });
     n.onclick = () => (window.focus(), setProfile(m.agent), setTab("chat"), setPane("agent"), n.close());
   });
 

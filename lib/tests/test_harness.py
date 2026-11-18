@@ -248,3 +248,25 @@ def test_look_rejects_non_images(hdir, tmp_path):
     with pytest.raises(ValueError, match="PNG"):
         h.look("doc.pdf")
     assert not list((hdir / "images").glob("*")) if (hdir / "images").exists() else True
+
+
+def test_send_html_row_and_cap(hdir):
+    sid = h.send(html="<p>pick</p>")
+    row = json.loads((hdir / "outbox.jsonl").read_text().splitlines()[0])
+    assert sid == 1 and row["html"] == "<p>pick</p>" and row["text"] == ""
+    h.send("x")
+    assert "html" not in json.loads((hdir / "outbox.jsonl").read_text().splitlines()[1])
+    with pytest.raises(ValueError):
+        h.send(html="x" * (100 * 1024 + 1))
+    with pytest.raises(ValueError):
+        h.send()
+    assert len((hdir / "outbox.jsonl").read_text().splitlines()) == 2
+
+
+def test_inbox_reply_data(hdir):
+    make_msg(hdir, 1, "plain")
+    make_msg(hdir, 2, "Size → M")
+    p = hdir / "inbox/2/message.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "reply_to": 7, "data": {"size": "M", "n": 3}}))
+    assert (h.inbox[1].reply_to, h.inbox[1].data) == (None, None)
+    assert (h.inbox[2].reply_to, h.inbox[2].data) == (7, {"size": "M", "n": 3})

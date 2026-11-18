@@ -16,6 +16,8 @@
   --ok: #4fae4e;
   --err: #e53935;
   --shadow: 0 1px 2px rgb(16 35 47 / 0.15);
+  --warn: #e8912d;
+  --c1: #3390ec; --c2: #4fae4e; --c3: #e8912d; --c4: #8e5bd8; --c5: #e53935; --c6: #1fa5a0;
   color-scheme: light;
 }
 [data-theme="dark"] {
@@ -34,6 +36,8 @@
   --ok: #6ab36a;
   --err: #ec6a6a;
   --shadow: none;
+  --warn: #e9a65a;
+  --c1: #6aa7e8; --c2: #6ab36a; --c3: #e9a65a; --c4: #a988e0; --c5: #ec6a6a; --c6: #4cc2bd;
   color-scheme: dark;
 }
 
@@ -317,3 +321,73 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
 .hljs-string, .hljs-regexp { color: var(--ok); }
 .hljs-number, .hljs-title, .hljs-title.function_, .hljs-params .hljs-number { color: var(--fg-strong); }
 .hljs-comment, .hljs-quote { color: var(--muted); font-style: italic; }
+
+/* HTML messages: agent HTML is structure only, so the look keys off structure (plus the palette/cols classes). */
+.hm { margin: 2px 0 4px; contain: paint; }
+.hm > :first-child, .hm-all > :first-child { margin-top: 0; }
+.hm p { margin: 0 0 8px; }
+.hm :is(h1, h2, h3, h4) { margin: 4px 0 6px; font-size: 15px; }
+.hm :is(ul, ol) { margin: 0 0 8px; padding-left: 20px; }
+.hm blockquote { border-left: 2px solid var(--accent); margin: 0 0 8px; padding-left: 12px; color: var(--muted); }
+.hm code { background: color-mix(in srgb, var(--fg) 7%, transparent); padding: 1px 4px; border-radius: 4px; }
+.hm fieldset { border: 0; padding: 0; margin: 0 0 10px; min-width: 0; }
+.hm fieldset.hm-all { margin: 0; }
+.hm legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+/* a label wrapping a radio/checkbox = option card */
+.hm label:has(> input:is([type=radio], [type=checkbox])) {
+  display: flex; align-items: flex-start; gap: 9px; padding: 7px 10px; margin: 4px 0; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); cursor: pointer;
+}
+.hm label:has(> input:is([type=radio], [type=checkbox])):hover { background: var(--surface-2); }
+.hm label:has(> input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+.hm label > input:is([type=radio], [type=checkbox]) { margin: 3px 0 0; accent-color: var(--accent); }
+/* several checkbox options in one fieldset wrap as chips */
+.hm fieldset:has(> label:nth-of-type(2) > input[type=checkbox]) { display: flex; flex-wrap: wrap; gap: 6px; }
+.hm fieldset:has(> label:nth-of-type(2) > input[type=checkbox]) > legend { flex-basis: 100%; }
+.hm fieldset:has(> label:nth-of-type(2) > input[type=checkbox]) > label { margin: 0; padding: 5px 10px; }
+/* a label wrapping a text-like control = field: small muted caption above a filled control */
+.hm label:has(> :is(input:not([type=radio], [type=checkbox]), select, textarea)) { display: block; margin: 0 0 9px; font-size: 12px; color: var(--muted); }
+.hm :is(input:not([type=radio], [type=checkbox], [type=range]), select, textarea) {
+  display: block; width: 100%; margin-top: 3px; font: inherit; font-size: 14px; color: var(--fg); background: var(--surface-2);
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 10px; outline: none;
+}
+.hm input[type=range] { display: block; width: 100%; accent-color: var(--accent); }
+.hm :is(input, select, textarea):focus { border-color: var(--accent); }
+.hm textarea { resize: vertical; min-height: 56px; }
+.hm :is(input, select, textarea):user-invalid { border-color: var(--err); }
+.hm-submit { display: block; width: 100%; margin-top: 4px; padding: 7px; border-radius: 8px; font-weight: 600; }
+.hm-answered { margin-top: 4px; padding: 6px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; text-align: center; }
+.hm.locked :is(input, select, textarea) { opacity: 1; color: var(--fg); }
+.hm.locked label { cursor: default; }
+.hm.locked label:has(> input:is([type=radio], [type=checkbox])):hover { background: none; }
+.hm.locked label:has(> input:checked):hover { background: var(--accent-bg); }
+.hm.locked label:has(> input:is([type=radio], [type=checkbox]):not(:checked)) { opacity: 0.5; }
+.hm table { border-collapse: collapse; margin: 4px 0 8px; font-size: 13px; }
+.hm :is(th, td) { border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent); padding: 3px 10px; text-align: left; }
+.hm th { background: var(--surface-2); font-weight: 600; }
+.hm details { border-radius: 8px; background: var(--surface-2); margin: 4px 0; padding: 0 10px; }
+.hm details[open] { padding-bottom: 6px; }
+.hm summary { cursor: pointer; padding: 5px 0; font-weight: 500; }
+.hm details p { margin: 0 0 4px; font-size: 13px; }
+.hm img { max-width: 100%; height: auto; border-radius: 8px; }
+.hm .cols { display: flex; flex-wrap: wrap; gap: 10px; }
+.hm .cols > * { flex: 1 1 160px; min-width: 0; }
+.hm .muted { color: var(--muted); }
+.hm .warn { color: var(--warn); }
+.hm :is(.c1, .c2, .c3, .c4, .c5, .c6) { color: var(--c); }
+.hm .c1 { --c: var(--c1); } .hm .c2 { --c: var(--c2); } .hm .c3 { --c: var(--c3); }
+.hm .c4 { --c: var(--c4); } .hm .c5 { --c: var(--c5); } .hm .c6 { --c: var(--c6); }
+.hm svg .accent { --c: var(--accent); } .hm svg .ok { --c: var(--ok); } .hm svg .warn { --c: var(--warn); }
+.hm svg .err { --c: var(--err); } .hm svg .muted { --c: var(--muted); }
+/* svg: text follows the theme; palette classes give shapes a tinted fill and a solid stroke */
+.hm svg { display: block; max-width: 100%; height: auto; margin: 4px 0 8px; color: var(--fg); }
+.hm svg text { fill: currentColor; font-size: 12px; }
+.hm svg text[class] { fill: var(--c); }
+.hm svg :is(rect, circle, ellipse, path, polygon)[class]:not([fill=none]) { fill: color-mix(in srgb, var(--c) 18%, transparent); stroke: var(--c); }
+.hm svg :is(rect, circle, ellipse, path, polygon)[class][fill=none] { stroke: var(--c); }
+.hm svg :is(line, polyline)[class] { stroke: var(--c); }
+.hm svg :is(line, polyline):not([class]) { stroke: var(--muted); }
+.hm svg marker :is(path, polygon) { fill: var(--muted); stroke: none; }
+.hm svg g:has(> title):hover > :is(rect, circle, ellipse, path, polygon) { stroke-width: 2.5; }
+.hm-error { margin-top: 4px; font-size: 12.5px; text-align: center; }
+.reply-head { font-size: 12px; color: var(--meta-out); margin-bottom: 2px; }

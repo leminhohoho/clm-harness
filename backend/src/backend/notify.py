@@ -27,6 +27,17 @@ def msg_stub(i: int, chars: int, n_att: int) -> str:
     return f"[notify] msg #{i} from user · {fmt_chars(chars)} · {n_att} attachment{'' if n_att == 1 else 's'}"
 
 
+def reply_stub(i: int, sid: int, fields: int) -> str:
+    return f"[notify] msg #{i} from user · reply to send #{sid} · {fields} field{'' if fields == 1 else 's'}"
+
+
+def stub_for(i: int, m: dict) -> str:
+    """The stub for inbox message `i` given its message.json."""
+    if m.get("reply_to") is not None:
+        return reply_stub(i, m["reply_to"], len(m.get("data") or {}))
+    return msg_stub(i, len(m["text"]), len(m["attachments"]))
+
+
 def job_stub(i: int, code: int, dur: float) -> str:
     return f"[notify] job #{i} finished · exit {code} · {fmt_dur(dur)} · log .harness/jobs/{i}/out.log"
 
@@ -84,7 +95,7 @@ class Notifier:
             try:
                 if not (d / "opened").exists():
                     m = json.loads((d / "message.json").read_text())
-                    self.add(msg_stub(i, len(m["text"]), len(m["attachments"])), msg=i)
+                    self.add(stub_for(i, m), msg=i)
             except (OSError, ValueError, KeyError, TypeError):
                 continue  # message removed or corrupted: nothing to re-send
 
@@ -92,7 +103,9 @@ class Notifier:
         d = self.path.parent / "inbox" / str(i)
         m = json.loads((d / "message.json").read_text())
         names = m["attachments"]
-        lines = [f"[msg #{i} from user · {len(names)} attachment{'' if len(names) == 1 else 's'}]"]
+        about = (f"reply to send #{m['reply_to']}" if m.get("reply_to") is not None
+                 else f"{len(names)} attachment{'' if len(names) == 1 else 's'}")
+        lines = [f"[msg #{i} from user · {about}]"]
         if text := m["text"]:
             more = f"… {fmt_chars(len(text) - CAP).replace(' chars', ' more chars')} · h.inbox[{i}].text"
             lines.append(text if len(text) <= CAP else text[:CAP] + more)

@@ -39,3 +39,12 @@ def test_send_emits_agent_message_with_files_once(parts, monkeypatch):
     msgs = [{k: m[k] for k in ("id", "text", "files")} for m in parts.of("agent_message")]
     assert msgs == [{"id": 1, "text": "**hi**", "files": []},
                     {"id": 2, "text": "chart", "files": [{"name": "plot.png", "size": 3}]}]
+
+
+def test_html_passes_through(parts, monkeypatch):
+    import harness
+    monkeypatch.chdir(parts.agent)
+    harness.send(html="<p>hi</p>")
+    harness.send("plain")
+    ob(parts).poll()
+    assert [m.get("html") for m in parts.of("agent_message")] == ["<p>hi</p>", None]

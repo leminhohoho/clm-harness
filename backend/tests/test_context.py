@@ -89,3 +89,18 @@ def test_diff_lines_marks_unchanged_removed_and_added_in_file_order():
 
 def test_diff_lines_from_empty():
     assert diff_lines("", "x\n") == [{"op": "+", "text": "x"}]
+
+
+def test_to_langchain_expands_image_markers_in_user_and_tool_turns_only(tmp_path):
+    from PIL import Image
+    (tmp_path / ".harness/images").mkdir(parents=True)
+    Image.new("RGB", (4, 4)).save(tmp_path / ".harness/images/1.png")
+    mark = "[[IMAGE .harness/images/1.png]]"
+    msgs = [Msg("user", f"look\n{mark}"), Msg("assistant", f"ok\n{mark}", "h.look('x')"),
+            Msg("tool", f"exit 0\n{mark}"), Msg("assistant", mark)]
+    assert parse(render(msgs)) == msgs  # markers are plain text in context.md
+    out = to_langchain("S", msgs, tmp_path)
+    assert [p["type"] for p in out[1].content] == ["text", "image_url"]
+    assert [p["type"] for p in out[3].content] == ["text", "image_url"]
+    assert out[2].content == f"ok\n{mark}" and out[4].content == mark
+    assert to_langchain("S", [Msg("user", "plain")], tmp_path)[1].content == "plain"

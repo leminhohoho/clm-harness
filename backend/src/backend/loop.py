@@ -27,6 +27,7 @@ class Agent:
     def __init__(self, hdir: Path, system: str, model, model_name: str, executor: Executor, notifier: Notifier,
                  events: Events, metrics: Metrics, budget: int):
         self.ctx, self.system, self.model, self.model_name = Path(hdir) / "context.md", system, model, model_name
+        self.base = Path(hdir).parent  # agent folder: image markers resolve against it
         self.executor, self.notifier, self.events, self.metrics, self.budget = executor, notifier, events, metrics, budget
         self.state, self.task, self.rendered = "idle", None, None
         self.messages: list[Msg] = []
@@ -57,7 +58,7 @@ class Agent:
     def save(self) -> None:
         self.rendered = render(self.messages)
         self.ctx.write_text(self.rendered)
-        self.metrics.set(context=tokens(self.system + self.rendered))
+        self.metrics.set(context=tokens(self.system + self.rendered, self.base))
 
     async def run_forever(self) -> None:
         while True:
@@ -87,7 +88,7 @@ class Agent:
             self.save()
             self._set("thinking")
             t = time.time()
-            resp = await self.model.ainvoke(to_langchain(self.system, self.messages))
+            resp = await self.model.ainvoke(to_langchain(self.system, self.messages, self.base))
             u = resp.usage_metadata or {}
             self.metrics.usage("main", self.model_name, u.get("input_tokens", 0), u.get("output_tokens", 0),
                                (u.get("input_token_details") or {}).get("cache_read", 0) or 0, time.time() - t)
@@ -115,7 +116,7 @@ class Agent:
                 self.events.emit("error", text=out)
             receipt = self._sync_edit()
             self.messages.append(call)
-            n = tokens(self.system + render(self.messages) + out)
+            n = tokens(self.system + render(self.messages) + out, self.base)
             body = f"{out}\n\n[context] {fmt_tok(n)} / {fmt_tok(self.budget)} tokens ({100 * n // self.budget}%)"
             if until := self.notifier.focus_until():
                 body += f" · focus {int(until - time.time()) // 60}m left"
@@ -134,13 +135,13 @@ class Agent:
         n = len(list(snaps.glob("*.after.md"))) + 1
         (snaps / f"{n}.before.md").write_text(self.rendered or "")
         (snaps / f"{n}.after.md").write_text(text)
-        before, n_before = tokens(self.rendered or ""), len(self.messages)
+        before, n_before = tokens(self.rendered or "", self.base), len(self.messages)
         try:
             new = parse(text)
         except ParseError as e:
             self.events.emit("context_edit", ok=False, receipt=f"rejected: {e}", n=n)
             return f"[context edit rejected: {e}; previous context kept]"
-        self.messages, after = new, tokens(render(new))
+        self.messages, after = new, tokens(render(new), self.base)
         receipt = f"[context edited] {n_before} → {len(new)} turns · {fmt_tok(before)} → {fmt_tok(after)} tokens"
         self.metrics.bump(edits=1, freed=max(0, before - after))
         self.events.emit("context_edit", ok=True, receipt=receipt, before=before, after=after, n=n)

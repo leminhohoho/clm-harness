@@ -5,6 +5,9 @@ import re
 from dataclasses import dataclass
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from pathlib import Path
+
+from . import images
 
 ROLES = ("user", "assistant", "tool")
 _HEADER = re.compile(r"^\[\[CTX_TURN \d+ role=(\w+)\]\][ \t]*$\n?", re.M)
@@ -77,9 +80,9 @@ def parse(text: str) -> list[Msg]:
     return res
 
 
-def tokens(text: str) -> int:
-    """Cheap token estimate (~4 chars/token)."""
-    return len(text) // 4
+def tokens(text: str, base: Path | None = None) -> int:
+    """Cheap token estimate (~4 chars/token) plus image markers resolved against the agent folder `base`."""
+    return len(text) // 4 + (images.estimate(text, base) if base else 0)
 
 
 def diff_lines(before: str, after: str) -> list[dict]:
@@ -94,15 +97,17 @@ def diff_lines(before: str, after: str) -> list[dict]:
     return out
 
 
-def to_langchain(system: str, msgs: list[Msg]) -> list[BaseMessage]:
+def to_langchain(system: str, msgs: list[Msg], base: Path | None = None) -> list[BaseMessage]:
+    """`base` = agent folder: image markers in user/tool turns become image parts (None: left as text)."""
+    expand = (lambda s: images.parts(s, base)) if base else (lambda s: s)
     out: list[BaseMessage] = [SystemMessage(system)]
     if not msgs or msgs[0].role != "user":
         out.append(HumanMessage("[context start]"))
     for i, m in enumerate(msgs):
         if m.role == "user":
-            out.append(HumanMessage(m.content))
+            out.append(HumanMessage(expand(m.content)))
         elif m.role == "tool":
-            out.append(ToolMessage(m.content or "(no output)", tool_call_id=f"call_{i - 1}"))
+            out.append(ToolMessage(expand(m.content or "(no output)"), tool_call_id=f"call_{i - 1}"))
         elif m.code is not None:
             out.append(AIMessage(m.content, tool_calls=[{"name": "python", "args": {"code": m.code}, "id": f"call_{i}"}]))
         else:

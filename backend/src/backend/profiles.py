@@ -34,7 +34,8 @@ class Runtime:
     def __init__(self, dir: Path, model_factory: Callable, on_message: Callable[[str, dict], None]):
         self.dir = Path(dir).resolve()
         self.hdir = self.dir / ".harness"
-        self.model = json.loads((self.dir / "profile.json").read_text())["model"]
+        p = json.loads((self.dir / "profile.json").read_text())
+        self.model, self.effort = p["model"], p.get("effort")
         self.model_factory, self.on_message = model_factory, on_message
         self.tasks: list[asyncio.Task] = []
 
@@ -50,7 +51,7 @@ class Runtime:
         self.executor = Executor(self.dir, self.notifier, self.events, self.metrics, timeout)
         self.executor.startup()
         system = PROMPT.read_text().replace("{FOREGROUND_TIMEOUT}", f"{timeout:g}")
-        self.agent = Agent(self.hdir, system, self.model_factory(self.model), self.model, self.executor,
+        self.agent = Agent(self.hdir, system, self.model_factory(self.model, self.effort), self.model, self.executor,
                            self.notifier, self.events, self.metrics, budget)
         self.notifier.on_new = self.agent.poke
         self.outbox = Outbox(self.hdir, self.state, self.events)
@@ -90,7 +91,7 @@ class Runtime:
                 self.events.emit("message_opened", id=int(d.name))
 
     def info(self) -> dict:
-        return {"name": self.dir.name, "model": self.model, "state": self.agent.state}
+        return {"name": self.dir.name, "model": self.model, "effort": self.effort, "state": self.agent.state}
 
 
 class Profiles:
@@ -125,23 +126,23 @@ class Profiles:
     def list(self) -> list[dict]:
         return [self.runtimes[n].info() for n in sorted(self.runtimes)]
 
-    def create(self, name: str, model: str) -> Runtime:
+    def create(self, name: str, model: str, effort: str | None = None) -> Runtime:
         if not NAME.fullmatch(name):
             raise HTTPException(422, "name: a-z, 0-9, _ or -, up to 32 chars, starting with a letter or digit")
         d = self.root / name
         if d.exists():
             raise HTTPException(409, f"profile {name!r} exists")
         d.mkdir()
-        write_json(d / "profile.json", {"model": model, "created": time.time()})
+        write_json(d / "profile.json", {"model": model, "created": time.time(), "effort": effort})
         return self._start(d)
 
-    def set_model(self, name: str, model: str) -> Runtime:
-        """Persist the new main model and swap it in; an in-flight call finishes on the old one."""
+    def set_model(self, name: str, model: str, effort: str | None = None) -> Runtime:
+        """Persist the new main model + reasoning effort and swap them in; an in-flight call finishes on the old ones."""
         r = self.get(name)
         p = r.dir / "profile.json"
-        write_json(p, {**json.loads(p.read_text()), "model": model})
-        r.model = model
-        r.agent.model, r.agent.model_name = r.model_factory(model), model
+        write_json(p, {**json.loads(p.read_text()), "model": model, "effort": effort})
+        r.model, r.effort = model, effort
+        r.agent.model, r.agent.model_name = r.model_factory(model, effort), model
         return r
 
     async def delete(self, name: str) -> None:

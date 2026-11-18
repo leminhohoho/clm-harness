@@ -7,6 +7,7 @@ import time
 import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -26,11 +27,12 @@ TOOL = {"type": "function", "function": {
                    "required": ["code"]},
 }}
 FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash"
+Effort = Literal["off", "low", "medium", "high", "xhigh", "max"] | None  # None: send nothing, model's default
 
 
-def default_model(model_id: str):
+def default_model(model_id: str, effort: str | None):
     from langchain_openai import ChatOpenAI
-    return ChatOpenAI(model=model_id, base_url=os.environ.get("OPENAI_BASE_URL"),
+    return ChatOpenAI(model=model_id, base_url=os.environ.get("OPENAI_BASE_URL"), reasoning_effort=effort,
                       api_key=os.environ.get("OPENAI_API_KEY"), timeout=600, max_retries=2).bind_tools([TOOL])
 
 
@@ -53,6 +55,7 @@ def inside(r: Runtime, path: str) -> Path:
 class NewProfile(BaseModel):
     name: str
     model: str | None = None
+    effort: Effort = None
 
 
 class Reply(BaseModel):
@@ -62,6 +65,7 @@ class Reply(BaseModel):
 
 class ModelChange(BaseModel):
     model: str = Field(min_length=1)
+    effort: Effort = None
 
 
 def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
@@ -82,7 +86,7 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
 
     @app.post("/api/profiles")
     async def create_profile(p: NewProfile):
-        return profiles.create(p.name, p.model or os.environ.get("DEFAULT_MODEL", FALLBACK_MODEL)).info()
+        return profiles.create(p.name, p.model or os.environ.get("DEFAULT_MODEL", FALLBACK_MODEL), p.effort).info()
 
     @app.delete("/api/profiles/{name}")
     async def delete_profile(name: str):
@@ -91,7 +95,7 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
 
     @app.patch("/api/profiles/{name}")
     async def patch_profile(name: str, p: ModelChange):
-        return profiles.set_model(name, p.model).info()
+        return profiles.set_model(name, p.model, p.effort).info()
 
     @app.get("/api/models")
     async def list_models():

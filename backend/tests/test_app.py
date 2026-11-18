@@ -31,7 +31,7 @@ def data(tmp_path, monkeypatch):
 
 
 def client(data, *script):
-    return TestClient(create_app(data, lambda model_id: FakeModel(*script)))
+    return TestClient(create_app(data, lambda model_id, effort: FakeModel(*script)))
 
 
 def events(agent, type=None):
@@ -42,7 +42,7 @@ def events(agent, type=None):
 
 def test_message_flow_and_ws_backlog(data):
     with client(data, say("hello there")) as c:
-        assert c.post("/api/profiles", json={"name": "a"}).json() == {"name": "a", "model": "m", "state": "idle"}
+        assert c.post("/api/profiles", json={"name": "a"}).json() == {"name": "a", "model": "m", "effort": None, "state": "idle"}
         a = data / "a"
         assert (a / "pyproject.toml").exists()  # agent folder initialised as uv project
         r = c.post("/api/p/a/messages", data={"text": "see attached"}, files=[("files", ("a.csv", b"1,2"))])
@@ -69,14 +69,16 @@ def test_profiles_crud_and_validation(data):
     (data / "old").mkdir()
     (data / "old/profile.json").write_text('{"model": "x/old", "created": 1}')
     with client(data) as c:
-        assert c.get("/api/profiles").json() == [{"name": "old", "model": "x/old", "state": "idle"}]
+        assert c.get("/api/profiles").json() == [{"name": "old", "model": "x/old", "effort": None, "state": "idle"}]
         for bad in ["Bad", "-x", "a" * 33, "a/b", "", ".."]:
             assert c.post("/api/profiles", json={"name": bad}).status_code == 422, bad
-        assert c.post("/api/profiles", json={"name": "b_2", "model": "x/y"}).status_code == 200
+        assert c.post("/api/profiles", json={"name": "b_2", "model": "x/y", "effort": "low"}).status_code == 200
+        assert c.post("/api/profiles", json={"name": "c", "effort": "bogus"}).status_code == 422
         assert c.post("/api/profiles", json={"name": "b_2"}).status_code == 409
         assert c.post("/api/profiles", json={"name": "stray"}).status_code == 409
         assert [p["name"] for p in c.get("/api/profiles").json()] == ["b_2", "old"]
         assert json.loads((data / "b_2/profile.json").read_text())["model"] == "x/y"
+        assert json.loads((data / "b_2/profile.json").read_text())["effort"] == "low"
         assert c.delete("/api/profiles/old").status_code == 200
         assert not (data / "old").exists()
         assert [p["name"] for p in c.get("/api/profiles").json()] == ["b_2"]
@@ -251,23 +253,49 @@ def test_events_page_route(data):
         assert c.get("/api/p/nope/events").status_code == 404
 
 
-def test_patch_profile_model(data):
+def test_patch_profile_model_and_effort(data):
     used = []
 
-    def factory(model_id):
-        used.append(model_id)
+    def factory(model_id, effort):
+        used.append((model_id, effort))
         return FakeModel(say("hi"))
     with TestClient(create_app(data, factory)) as c:
         c.post("/api/profiles", json={"name": "a", "model": "x/old"})
         created = json.loads((data / "a/profile.json").read_text())["created"]
         assert c.patch("/api/profiles/a", json={"model": ""}).status_code == 422
+        assert c.patch("/api/profiles/a", json={"model": "x/new", "effort": "bogus"}).status_code == 422
         assert c.patch("/api/profiles/nope", json={"model": "x/new"}).status_code == 404
-        assert c.patch("/api/profiles/a", json={"model": "x/new"}).json() == {"name": "a", "model": "x/new", "state": "idle"}
-        assert json.loads((data / "a/profile.json").read_text()) == {"model": "x/new", "created": created}
-        assert used == ["x/old", "x/new"] and c.get("/api/profiles").json()[0]["model"] == "x/new"
+        assert c.patch("/api/profiles/a", json={"model": "x/new", "effort": "high"}).json() == \
+            {"name": "a", "model": "x/new", "effort": "high", "state": "idle"}
+        assert json.loads((data / "a/profile.json").read_text()) == {"model": "x/new", "created": created, "effort": "high"}
+        assert used == [("x/old", None), ("x/new", "high")] and c.get("/api/profiles").json()[0]["effort"] == "high"
+        assert c.patch("/api/profiles/a", json={"model": "x/new"}).json()["effort"] is None  # omitted = back to default
+        assert used[-1] == ("x/new", None)
         c.post("/api/p/a/messages", data={"text": "x"})
         assert wait(lambda: events(data / "a", "usage"))
         assert events(data / "a", "usage")[0]["model"] == "x/new"
+
+
+def test_effort_survives_restart(data):
+    used = []
+
+    def factory(model_id, effort):
+        used.append(effort)
+        return FakeModel()
+    with TestClient(create_app(data, factory)) as c:
+        c.post("/api/profiles", json={"name": "a", "model": "x/m", "effort": "max"})
+    with TestClient(create_app(data, factory)) as c:
+        assert c.get("/api/profiles").json()[0]["effort"] == "max"
+    assert used == ["max", "max"]
+
+
+def test_default_model_sends_effort_only_when_set(monkeypatch):
+    from langchain_core.messages import HumanMessage
+    from backend.app import default_model
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    payload = lambda m: m.bound._get_request_payload([HumanMessage("hi")], **m.kwargs)
+    assert "reasoning_effort" not in payload(default_model("x/m", None))
+    assert payload(default_model("x/m", "off"))["reasoning_effort"] == "off"
 
 
 def test_trigger_routes(data, monkeypatch):

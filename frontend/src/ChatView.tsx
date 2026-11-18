@@ -3,7 +3,8 @@ import ReactMarkdown from "react-markdown";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
-import { api, chatItems, firstIndex, fmtSize, isImage, openedIds, rawUrl, timeOf, type ChatItem, type Ev } from "./derive";
+import { api, chatItems, firstIndex, fmtSize, isImage, liveReplies, openedIds, rawUrl, timeOf, type ChatItem, type Ev } from "./derive";
+import { clean, HtmlMessage, referenced } from "./html";
 import { useFresh, useHistory } from "./ws";
 
 export const Md = memo(({ text }: { text: string }) => (
@@ -76,13 +77,14 @@ function Attachments({ profile, dir, files }: { profile: string; dir: string; fi
 
 type ItemProps = { item: ChatItem; profile: string; fresh: boolean };
 
-// events never change once written, so seq + opened identify a row's content
+// events never change once written, so seq + opened + reply identify a row's content
 const Item = memo(function Item({ item, profile, fresh }: ItemProps) {
   if (item.type === "user_message")
     return (
       <div className={`msg you ${fresh ? "fresh" : ""}`}>
         <div className="bubble out">
           <Attachments profile={profile} dir={`.harness/inbox/${item.id}/files`} files={item.attachments.map((name) => ({ name }))} />
+          {item.reply_to != null && <div className="reply-head">↩ answer</div>}
           {item.text && <span className="pre">{item.text}</span>}
           <span className="meta" title={item.opened ? "opened by the agent" : "not opened yet"}>
             {timeOf(item.ts)} {item.opened ? "✓✓" : "✓"}
@@ -90,17 +92,33 @@ const Item = memo(function Item({ item, profile, fresh }: ItemProps) {
         </div>
       </div>
     );
+  const dir = `.harness/outbox/${item.id}`;
+  if (item.html) {
+    const names = item.files.map((f) => f.name);
+    const shown = referenced(clean(item.html, { files: names, profile, sid: item.id }));
+    return (
+      <div className={`msg ${fresh ? "fresh" : ""}`}>
+        <div className="bubble in">
+          {item.text && <Md text={item.text} />}
+          <HtmlMessage profile={profile} sid={item.id} html={item.html} files={names} reply={item.reply} />
+          <Attachments profile={profile} dir={dir} files={item.files.filter((f) => !shown.has(f.name))} />
+          <span className="meta">{timeOf(item.ts)}</span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`msg ${fresh ? "fresh" : ""}`}>
       <div className="bubble in">
-        <Attachments profile={profile} dir={`.harness/outbox/${item.id}`} files={item.files} />
+        <Attachments profile={profile} dir={dir} files={item.files} />
         <Md text={item.text} />
         <span className="meta">{timeOf(item.ts)}</span>
       </div>
     </div>
   );
 }, (a: ItemProps, b: ItemProps) => a.item.seq === b.item.seq && a.fresh === b.fresh && a.profile === b.profile
-  && (a.item.type === "user_message" && a.item.opened) === (b.item.type === "user_message" && b.item.opened));
+  && (a.item.type === "user_message" && a.item.opened) === (b.item.type === "user_message" && b.item.opened)
+  && (a.item.type === "agent_message" && a.item.reply?.msg) === (b.item.type === "agent_message" && b.item.reply?.msg));
 
 /** Holds its own draft, so typing re-renders only this component. */
 function Composer({ profile }: { profile: string }) {
@@ -179,7 +197,8 @@ function Composer({ profile }: { profile: string }) {
 export const ChatView = memo(function ChatView({ live, profile }: { live: Ev[] | null; profile: string }) {
   const { items, loadOlder, loading, primed, pivot } = useHistory(profile, TYPES, live, 50);
   const opened = useMemo(() => openedIds(live ?? []), [live]);
-  const rows = useMemo(() => chatItems(items, opened), [items, opened]);
+  const replies = useMemo(() => liveReplies(live ?? []), [live]);
+  const rows = useMemo(() => chatItems(items, opened, replies), [items, opened, replies]);
   const fresh = useFresh(live);
   const pin = usePinnedBottom();
 

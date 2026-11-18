@@ -34,12 +34,13 @@ const SCHEMA: Schema = {
     textarea: ["name", "required", "placeholder", "rows"],
     marker: [["id", /^[\w-]+$/], "refX", "refY", "markerWidth", "markerHeight", "orient", ...SVG_ATTRS],
     ...Object.fromEntries(SVG_TAGS.filter((t) => t !== "marker").map((t) => [t, [...SVG_ATTRS]])),
+    svg: SVG_ATTRS.filter((a) => a !== "transform"), // a transformed root could paint over other chat rows
   } as Schema["attributes"],
   protocols: { href: ["http", "https"], src: ["data"] },
   clobber: [],
   strip: ["script", "style", "button", "iframe", "object", "embed", "template", "noscript"],
   required: {},
-  ancestors: {},
+  ancestors: { title: ["svg"] }, // a top-level <title> would be hoisted into the page head by React
 };
 
 type Node = Root | Element;
@@ -61,7 +62,12 @@ export function clean(html: string, { files, profile, sid, values }: CleanOpts):
   const proc = unified().use(rehypeParse, { fragment: true });
   const raw = proc.parse(html);
   // a dropped `type` would turn hidden/password/file inputs into visible text fields: drop those inputs whole
-  walk(raw, (e) => e.tagName === "input" && !INPUT_TYPES.includes((prop(e, "type") ?? "text").toLowerCase()));
+  walk(raw, (e) => {
+    if (e.tagName !== "input") return false;
+    const type = (prop(e, "type") ?? "text").toLowerCase();
+    if (e.properties.type != null) e.properties.type = type;
+    return !INPUT_TYPES.includes(type);
+  });
   const tree = unified().use(rehypeSanitize, SCHEMA).runSync(raw) as Root;
   walk(tree, (e) => {
     if (e.tagName !== "img") return false;
@@ -188,7 +194,8 @@ function fieldsOf(form: HTMLFormElement): Field[] {
     const base = { name: el.name, label: words(lab), legend: words(el.closest("fieldset")?.querySelector(":scope > legend")) };
     if (el instanceof HTMLSelectElement)
       for (const o of Array.from(el.options))
-        (el.multiple || o.selected) && out.push({ ...base, type: el.multiple ? "multi" : "select", value: o.value, on: o.selected, label: words(o) });
+        (el.multiple || o.selected) && out.push({ ...base, legend: base.label || base.legend,
+          type: el.multiple ? "multi" : "select", value: o.value, on: o.selected, label: words(o) });
     else if (el instanceof HTMLTextAreaElement) out.push({ ...base, type: "textarea", value: el.value, on: true });
     else out.push({ ...base, type: el.type, value: el.value, on: el.type === "radio" || el.type === "checkbox" ? el.checked : true });
   }
@@ -198,23 +205,30 @@ function fieldsOf(form: HTMLFormElement): Field[] {
 /** An agent message's HTML: cleaned, rendered natively; controls get one harness form that locks once answered. */
 export function HtmlMessage({ profile, sid, html, files, reply }: { profile: string; sid: number; html: string; files: string[]; reply?: Reply }) {
   const [sent, setSent] = useState<Reply | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const done = reply ?? sent;
   const tree = useMemo(() => clean(html, { files, profile, sid, values: done?.data }), [html, files, profile, sid, done?.data]);
   if (!hasControls(tree)) return <div className="hm">{render(tree)}</div>;
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const answer = formAnswer(fieldsOf(e.currentTarget));
-    setSent({ msg: 0, data: answer.data, ts: Date.now() / 1000 }); // optimistic lock
+    setBusy(true);
+    setError("");
     const r = await fetch(`${api(profile)}/replies/${sid}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer),
     }).catch(() => null);
-    if (!r?.ok && r?.status !== 409) setSent(null); // 409: already answered elsewhere; its reply arrives live
+    setBusy(false);
+    // 409: answered elsewhere; lock now, the real reply arrives live. Otherwise keep the inputs and say so.
+    if (r?.ok || r?.status === 409) setSent({ msg: 0, data: answer.data, ts: Date.now() / 1000 });
+    else setError(`not sent (${r ? r.status : "offline"}), try again`);
   };
   return (
     <form className={`hm${done ? " locked" : ""}`} key={done ? "locked" : "open"} onSubmit={submit}>
       <fieldset className="hm-all" disabled={!!done}>{render(tree)}</fieldset>
       {done ? <div className="hm-answered">answered · {timeOf(done.ts)}</div>
-        : <button type="submit" className="primary hm-submit">Submit</button>}
+        : <button type="submit" className="primary hm-submit" disabled={busy}>Submit</button>}
+      {error && <div className="hm-error err">{error}</div>}
     </form>
   );
 }

@@ -84,6 +84,17 @@ describe("sanitizer", () => {
   });
 });
 
+describe("sanitizer edge cases", () => {
+  it("keeps title only inside svg and lowercases input types", () => {
+    const out = html(`<title>Page</title><svg><g><title>tip</title></g></svg><input type="HIDDEN" name="h"><input type="Radio" name="r">
+      <svg transform="scale(9)"><g transform="translate(1)"/></svg>`);
+    expect(out).not.toMatch(/<title>Page|HIDDEN|scale/);
+    expect(out).toContain("<title>tip</title>");
+    expect(out).toContain('<input type="radio" name="r"/>');
+    expect(out).toContain('<g transform="translate(1)">');
+  });
+});
+
 describe("formAnswer", () => {
   const f = (p: Partial<Field>): Field => ({ name: "x", type: "text", value: "", on: true, label: "", legend: "", ...p });
   it("maps values and builds readable lines", () => {

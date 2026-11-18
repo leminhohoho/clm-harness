@@ -208,6 +208,9 @@ def test_ws_streams_agent_messages_from_every_agent(data):
             c.post("/api/profiles", json={"name": "c"})  # created after connect
             outbox(data / "c", 1, "hi from c")
             assert ws.receive_json()["agent"] == "c"
+            with open(data / "c/.harness/outbox.jsonl", "a") as f:
+                f.write(json.dumps({"id": 2, "ts": 0, "text": "", "files": [], "html": "<input name=a>"}) + "\n")
+            assert ws.receive_json()["html"] == "<input name=a>"
 
 
 def test_context_edit_diff_and_stop_routes(data):

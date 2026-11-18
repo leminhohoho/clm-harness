@@ -101,7 +101,8 @@ class Profiles:
 
     def broadcast(self, agent: str, ev: dict) -> None:
         """Fan an agent_message out to every /ws listener."""
-        msg = {"agent": agent, "seq": ev["seq"], "ts": ev["ts"], "text": ev["text"], "files": ev["files"]}
+        msg = {"agent": agent, "seq": ev["seq"], "ts": ev["ts"], "text": ev["text"], "files": ev["files"],
+               **({"html": ev["html"]} if "html" in ev else {})}
         for q in self.listeners:
             q.put_nowait(msg)
 

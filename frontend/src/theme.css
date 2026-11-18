@@ -323,7 +323,7 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
 .hljs-comment, .hljs-quote { color: var(--muted); font-style: italic; }
 
 /* HTML messages: agent HTML is structure only, so the look keys off structure (plus the palette/cols classes). */
-.hm { margin: 2px 0 4px; }
+.hm { margin: 2px 0 4px; contain: paint; }
 .hm > :first-child, .hm-all > :first-child { margin-top: 0; }
 .hm p { margin: 0 0 8px; }
 .hm :is(h1, h2, h3, h4) { margin: 4px 0 6px; font-size: 15px; }
@@ -380,7 +380,7 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
 .hm svg .accent { --c: var(--accent); } .hm svg .ok { --c: var(--ok); } .hm svg .warn { --c: var(--warn); }
 .hm svg .err { --c: var(--err); } .hm svg .muted { --c: var(--muted); }
 /* svg: text follows the theme; palette classes give shapes a tinted fill and a solid stroke */
-.hm svg { display: block; max-width: 100%; height: auto; margin: 4px 0 8px; color: var(--fg); overflow: visible; }
+.hm svg { display: block; max-width: 100%; height: auto; margin: 4px 0 8px; color: var(--fg); }
 .hm svg text { fill: currentColor; font-size: 12px; }
 .hm svg text[class] { fill: var(--c); }
 .hm svg :is(rect, circle, ellipse, path, polygon)[class]:not([fill=none]) { fill: color-mix(in srgb, var(--c) 18%, transparent); stroke: var(--c); }
@@ -389,4 +389,5 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
 .hm svg :is(line, polyline):not([class]) { stroke: var(--muted); }
 .hm svg marker :is(path, polygon) { fill: var(--muted); stroke: none; }
 .hm svg g:has(> title):hover > :is(rect, circle, ellipse, path, polygon) { stroke-width: 2.5; }
+.hm-error { margin-top: 4px; font-size: 12.5px; text-align: center; }
 .reply-head { font-size: 12px; color: var(--meta-out); margin-bottom: 2px; }

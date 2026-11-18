@@ -226,3 +226,25 @@ def test_triggers_list_and_cancel(hdir):
     assert h.triggers[0]["status"] == "cancelled"
     with pytest.raises(KeyError):
         h.cancel(99)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20
+JPG = b"\xff\xd8\xff\xe0" + b"\0" * 20
+
+
+def test_look_copies_numbers_and_prints_markers(hdir, tmp_path, capsys):
+    (tmp_path / "a.png").write_bytes(PNG)
+    (tmp_path / "b.jpeg").write_bytes(JPG)
+    h.look("a.png")
+    h.look(["b.jpeg", tmp_path / "a.png"])
+    assert capsys.readouterr().out.splitlines() == [
+        "[[IMAGE .harness/images/1.png]]", "[[IMAGE .harness/images/2.jpg]]", "[[IMAGE .harness/images/3.png]]"]
+    (tmp_path / "a.png").write_bytes(JPG)  # editing the original changes nothing in context
+    assert (hdir / "images/1.png").read_bytes() == PNG
+
+
+def test_look_rejects_non_images(hdir, tmp_path):
+    (tmp_path / "doc.pdf").write_bytes(b"%PDF-1.4")
+    with pytest.raises(ValueError, match="PNG"):
+        h.look("doc.pdf")
+    assert not list((hdir / "images").glob("*")) if (hdir / "images").exists() else True

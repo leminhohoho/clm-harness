@@ -36,8 +36,8 @@ export const EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"] as const
 /** Reasoning effort sent to the gateway; null = send nothing (the model's own default). */
 export type Effort = (typeof EFFORTS)[number] | null;
 export type Profile = { name: string; model: string; effort: Effort; state: string };
-/** Sidebar subtitle: the model, plus the reasoning level when one is set. */
-export const agentSub = (p: Profile) => (p.effort ? `${p.model} · ${p.effort}` : p.model);
+/** Sidebar subtitle: the model, led by the reasoning level when one is set (long ids get cut at the end). */
+export const agentSub = (p: Profile) => (p.effort ? `${p.effort} · ${p.model}` : p.model);
 
 export type GatewayModel = { id: string; name?: string | null; context_length?: number | null };
 export type Option = { value: string; label: string; meta?: string; group?: string };

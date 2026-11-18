@@ -327,7 +327,7 @@ describe("model + reasoning pickers", () => {
     expect(rollback(null, "low")).toBeNull();
   });
   test("sidebar subtitle shows the level only when one is set", () => {
-    expect(agentSub({ name: "a", model: "x/m", effort: "high", state: "idle" })).toBe("x/m · high");
+    expect(agentSub({ name: "a", model: "x/m", effort: "high", state: "idle" })).toBe("high · x/m"); // level first: long ids get cut
     expect(agentSub({ name: "a", model: "x/m", effort: null, state: "idle" })).toBe("x/m");
   });
 });

@@ -251,9 +251,34 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
 .form .hint { margin-top: -6px; font-size: 12px; }
 .form .row { display: flex; align-items: flex-end; gap: 8px; }
 .form button { padding: 6px 14px; }
-.model-in { display: flex; gap: 6px; }
-.model-in input { flex: 1; min-width: 0; }
-.model-in select { width: 132px; flex: none; background: var(--surface-2); color: var(--fg); border: 1px solid transparent; border-radius: 8px; padding: 5px 6px; font: inherit; font-size: 12px; cursor: pointer; }
+.form label.eff { flex: none; width: 118px; }
+.note { font-size: 12.5px; margin-top: -4px; }
+.note.warn { color: var(--warn); }
+.spin { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* custom pickers (Picker.tsx): trigger looks like an input; the list is portalled to <body> */
+.picker { display: flex; min-width: 0; }
+.pk-trig { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; background: var(--surface-2); border: 1px solid transparent; border-radius: 8px; padding: 5px 10px; color: var(--fg); font-size: 14px; text-align: left; cursor: pointer; }
+.form button.pk-trig { padding: 5px 10px; }
+button.pk-trig:hover:not(:disabled) { background: var(--surface-2); color: var(--fg); }
+.pk-trig.open, .pk-trig:focus-within, button.pk-trig:focus-visible { border-color: var(--accent); outline: none; }
+.pk-trig input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; }
+.pk-trig .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-chev, .form .pk-chev { flex: none; padding: 0; color: var(--muted); font-size: 12px; }
+.pk-pop { position: fixed; z-index: 20; display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.22); padding: 4px; animation: fade 0.12s ease-out; }
+[data-theme="dark"] .pk-pop { box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); outline: 1px solid var(--surface-2); }
+.pk-list { flex: 0 1 auto; min-height: 0; max-height: 236px; overflow-y: auto; }
+.pk-grp { padding: 6px 8px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.pk-opt { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; font-size: 13.5px; color: var(--fg); white-space: nowrap; cursor: pointer; }
+.pk-opt.hi { background: var(--surface-2); }
+.pk-opt.sel { background: var(--accent-bg); }
+.pk-opt.dim { color: var(--muted); cursor: default; }
+.pk-opt .ck { flex: none; width: 12px; color: var(--accent); }
+.pk-opt .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-opt .m { flex: none; font-size: 11.5px; color: var(--muted); }
+.pk-opt mark { background: none; color: var(--accent); font-weight: 600; }
+.pk-foot { border-top: 1px solid var(--border); margin-top: 4px; padding: 5px 8px 2px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }
 .info { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
 .info dt { color: var(--muted); }
@@ -304,6 +329,9 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
   .agent-head .av { display: none; }
   .backdrop { padding: 0; place-items: stretch; }
   .modal { width: 100%; max-height: none; border-radius: 0; }
+  .form .row:has(> label > .picker) { flex-wrap: wrap; }
+  .form .row > label:has(> .picker [role="combobox"]) { flex-basis: 100%; } /* model on its own line, then level + Save */
+  .pk-trig { font-size: 16px; }
   .split, .split.files { grid-template-columns: 1fr; grid-template-rows: 35% 1fr; }
   .side { border-right: none; border-bottom: 1px solid var(--border); }
   .trow { grid-template-columns: auto 1fr auto; }

@@ -30,7 +30,7 @@ export type Metrics = {
   tokens: { in: number; out: number; cached: number; cache_rate: number };
   calls: { main: number; sub: number; last_latency: number | null };
   runs: { total: number; detached: number; jobs_running: number };
-  agent: { state: string; uptime: number };
+  agent: { state: string; uptime: number; focus?: number | null };
 };
 
 export const fmtTok = (n: number) =>
@@ -45,6 +45,10 @@ export function fmtDur(s: number) {
   if (s < 3600) return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
   return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
 }
+
+/** Focus minutes left ("23m") for a unix-seconds `until`, or null when off/expired. `now` is ms. */
+export const focusLeft = (until: number | null | undefined, now: number) =>
+  until != null && until * 1000 > now ? `${Math.floor((until * 1000 - now) / 60_000)}m` : null;
 
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
 

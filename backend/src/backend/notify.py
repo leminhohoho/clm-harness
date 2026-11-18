@@ -80,14 +80,17 @@ class Notifier:
         ids = self.state.data.pop("stubbed", [])
         self.state.save()
         for i in ids:
-            if not (self.path.parent / "inbox" / str(i) / "opened").exists():
-                m = json.loads((self.path.parent / "inbox" / str(i) / "message.json").read_text())
-                self.add(msg_stub(i, len(m["text"]), len(m["attachments"])), msg=i)
+            d = self.path.parent / "inbox" / str(i)
+            try:
+                if not (d / "opened").exists():
+                    m = json.loads((d / "message.json").read_text())
+                    self.add(msg_stub(i, len(m["text"]), len(m["attachments"])), msg=i)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # message removed or corrupted: nothing to re-send
 
     def _inline(self, i: int) -> str:
         d = self.path.parent / "inbox" / str(i)
         m = json.loads((d / "message.json").read_text())
-        (d / "opened").touch()
         names = m["attachments"]
         lines = [f"[msg #{i} from user · {len(names)} attachment{'' if len(names) == 1 else 's'}]"]
         if text := m["text"]:
@@ -96,6 +99,7 @@ class Notifier:
         if names:
             lines.append("attachments: " + ", ".join(
                 f".harness/inbox/{i}/files/{n} ({fmt_size((d / 'files' / n).stat().st_size)})" for n in names))
+        (d / "opened").touch()
         return "\n".join(lines)
 
     def deliver(self) -> list[str]:
@@ -112,7 +116,10 @@ class Notifier:
                 self.state.data.setdefault("stubbed", []).append(i)
                 out.append(r["text"])
             else:
-                out.append(self._inline(i))
+                try:
+                    out.append(self._inline(i))
+                except (OSError, ValueError, KeyError, TypeError):
+                    out.append(r["text"])  # inbox files gone or corrupted: fall back to the stub
         self.state.data["delivered"] = rows[-1]["seq"]
         self.state.save()
         return out

@@ -204,3 +204,13 @@ async def test_readout_shows_focus_left(parts, mk):
     parts.notifier.add("[notify] go")
     await idle_after(a, 2)
     assert "%) · focus 23m left" in a.model.inputs[1][-1].content
+
+
+async def test_deleted_inbox_message_does_not_kill_loop(parts, mk):
+    from backend.notify import msg_stub
+    a = mk(say("ok"), say("ok again"))
+    parts.notifier.add(msg_stub(9, 3, 0), msg=9)  # no inbox/9 on disk
+    await idle_after(a, 1)
+    assert a.model.inputs[0][1].content == msg_stub(9, 3, 0)
+    parts.notifier.add("[notify] next")
+    await idle_after(a, 2)

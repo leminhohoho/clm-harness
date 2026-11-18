@@ -151,3 +151,25 @@ def test_focus_expiry_seen_by_deliver_requeues(tmp_path):
     n.deliver()
     (tmp_path / "focus.json").unlink()  # h.focus(0)
     assert n.focus_until() is None and not n.has_pending()
+
+
+def test_missing_inbox_files_fall_back_to_stub(tmp_path):
+    import time
+    _msg(tmp_path, 1, "a", [("gone.csv", 10)])
+    (tmp_path / "inbox" / "1" / "files" / "gone.csv").unlink()
+    _msg(tmp_path, 2, "b")
+    n = _notifier(tmp_path)
+    n.add(msg_stub(1, 1, 1), msg=1)
+    n.add(msg_stub(2, 1, 0), msg=2)
+    assert n.deliver() == [msg_stub(1, 1, 1), "[msg #2 from user · 0 attachments]\nb"]
+    assert not (tmp_path / "inbox" / "1" / "opened").exists()
+    _focus(tmp_path, time.time() + 600)
+    _msg(tmp_path, 3, "c")
+    _msg(tmp_path, 4, "d")
+    n.add(msg_stub(3, 1, 0), msg=3)
+    n.add(msg_stub(4, 1, 0), msg=4)
+    n.deliver()
+    import shutil
+    shutil.rmtree(tmp_path / "inbox" / "3")
+    n.end_focus()
+    assert n.deliver() == ["[msg #4 from user · 0 attachments]\nd"]

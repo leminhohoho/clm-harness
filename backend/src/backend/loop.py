@@ -77,6 +77,7 @@ class Agent:
             finally:
                 self.task = None
                 self._set("idle")
+                self.notifier.end_focus()
                 self.save()
             if self.notifier.has_pending():
                 self.wake.set()
@@ -116,6 +117,8 @@ class Agent:
             self.messages.append(call)
             n = tokens(self.system + render(self.messages) + out)
             body = f"{out}\n\n[context] {fmt_tok(n)} / {fmt_tok(self.budget)} tokens ({100 * n // self.budget}%)"
+            if until := self.notifier.focus_until():
+                body += f" · focus {int(until - time.time()) // 60}m left"
             body += "".join(f"\n{s}" for s in self.notifier.deliver())
             if receipt:
                 body += f"\n{receipt}"

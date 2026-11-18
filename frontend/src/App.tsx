@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChatView } from "./ChatView";
 import { ContextView } from "./ContextView";
-import { notifyBody, shouldNotify, type Profile } from "./derive";
+import { focusLeft, notifyBody, shouldNotify, type Profile } from "./derive";
 import { AgentSettings, NewAgent } from "./Dialogs";
 import { FilesView } from "./FilesView";
 import { Avatar, Sidebar, working, type Notify } from "./Sidebar";
@@ -10,6 +10,19 @@ import { useEvents, useNotify } from "./ws";
 
 const TABS = ["chat", "trace", "context", "files"] as const;
 type Tab = (typeof TABS)[number];
+
+function Focus({ until }: { until: number | null | undefined }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    if (until == null) return;
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, [until]);
+  const left = focusLeft(until, now);
+  return left && <span className="dim">focus · {left}</span>;
+}
+
 type Dialog = { kind: "new" } | { kind: "settings"; name: string } | null;
 /** Desktop browsers in a secure context; phones only show notifications through a service worker (non-goal). */
 const CAN_NOTIFY = "Notification" in window && isSecureContext && !matchMedia("(pointer: coarse)").matches;
@@ -109,6 +122,7 @@ export function App() {
               <span className="who">
                 <b>{cur.name}</b>
                 <span className={working(state) ? "accent" : state === "disconnected" ? "err" : "dim"}>{working(state) ? `${state}…` : state}</span>
+                {state !== "disconnected" && <Focus until={metrics?.m.agent.focus} />}
               </span>
               <nav className="tabs">
                 {TABS.map((t) => (

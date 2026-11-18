@@ -178,3 +178,39 @@ async def test_invalid_tool_call_is_reported_back_not_silently_idled(parts, mk):
     assert "Unterminated string" in tool.content
     assert parts.of("error") and not (parts.hdir / "runs").exists()
     assert a.messages[-1] == Msg("assistant", "ok")
+
+
+async def test_focus_stubs_readout_and_idle_requeues_inline(parts, mk):
+    import time
+    from harness import write_json
+    from backend.notify import msg_stub
+    d = parts.hdir / "inbox" / "1"
+    (d / "files").mkdir(parents=True)
+    write_json(d / "message.json", {"id": 1, "text": "march spike?", "ts": 0, "attachments": []})
+    write_json(parts.hdir / "focus.json", {"until": time.time() + 23 * 60 + 30})
+    a = mk(say("busy"), say("read it"))
+    parts.notifier.add(msg_stub(1, 12, 0), msg=1)
+    await idle_after(a, 2)
+    assert a.model.inputs[0][1].content == msg_stub(1, 12, 0)
+    assert a.model.inputs[1][-1].content == "[msg #1 from user · 0 attachments]\nmarch spike?"
+    assert not (parts.hdir / "focus.json").exists() and (d / "opened").exists()
+
+
+async def test_readout_shows_focus_left(parts, mk):
+    import time
+    from harness import write_json
+    write_json(parts.hdir / "focus.json", {"until": time.time() + 23 * 60 + 30})
+    a = mk(call("print(1)"), say("done"))
+    parts.notifier.add("[notify] go")
+    await idle_after(a, 2)
+    assert "%) · focus 23m left" in a.model.inputs[1][-1].content
+
+
+async def test_deleted_inbox_message_does_not_kill_loop(parts, mk):
+    from backend.notify import msg_stub
+    a = mk(say("ok"), say("ok again"))
+    parts.notifier.add(msg_stub(9, 3, 0), msg=9)  # no inbox/9 on disk
+    await idle_after(a, 1)
+    assert a.model.inputs[0][1].content == msg_stub(9, 3, 0)
+    parts.notifier.add("[notify] next")
+    await idle_after(a, 2)

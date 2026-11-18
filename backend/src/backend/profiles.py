@@ -70,6 +70,9 @@ class Runtime:
 
     def poll(self) -> None:
         self.executor.poll()
+        focus = self.notifier.focus_until()
+        if focus != self.metrics.live["focus"]:
+            self.metrics.set(focus=focus)
         for ev in self.outbox.poll():
             self.on_message(self.dir.name, ev)
         for u in tail(self.hdir / "usage.jsonl", self.state, "usage_pos"):

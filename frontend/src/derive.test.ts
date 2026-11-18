@@ -227,3 +227,13 @@ describe("notifications", () => {
     expect(notifyBody("see", [f("a.csv"), f("b.png")])).toBe("see · 📎 2 files");
   });
 });
+
+describe("focus", () => {
+  test("minutes left, null when off or expired", async () => {
+    const { focusLeft } = await import("./derive");
+    expect(focusLeft(1000 + 23 * 60 + 30, 1000_000)).toBe("23m");
+    expect(focusLeft(1000 + 20, 1000_000)).toBe("0m");
+    expect(focusLeft(999, 1000_000)).toBeNull();
+    expect(focusLeft(null, 1000_000)).toBeNull();
+  });
+});

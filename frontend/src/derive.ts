@@ -15,7 +15,14 @@ export type Ev =
   | (Base & { type: "state"; state: string })
   | Usage
   | (Base & { type: "message_opened"; id: number })
+  | (Base & { type: "trigger_update"; id: number; status: string; fires: number })
   | (Base & { type: "error"; text: string });
+
+export type Trigger = {
+  id: number; kind: "at" | "every" | "when"; note: string; created: number;
+  at?: number; interval?: number; start?: number; cmd?: string; deadline?: number | null;
+  next: number | null; last: number | null; fires: number; status: string; last_exit: number | null;
+};
 
 export type Usage = Base & {
   type: "usage"; scope: string; model: string; tin: number; tout: number; cached: number; cost: number | null; latency: number;
@@ -61,6 +68,42 @@ export function fmtSize(n: number) {
 }
 
 export const timeOf = (ts?: number) => (ts ? new Date(ts * 1000).toTimeString().slice(0, 5) : "");
+
+/** Two largest units: "45s", "1h 30m", "1d 22h". */
+export function fmtSpan(s: number) {
+  s = Math.max(0, Math.round(s));
+  const out: string[] = [];
+  let started = 0;
+  for (const [u, n] of [["d", 86400], ["h", 3600], ["m", 60], ["s", 1]] as const) {
+    const v = Math.floor(s / n);
+    s %= n;
+    if (v || started) started++;
+    if (v && started <= 2) out.push(`${v}${u}`);
+  }
+  return out.join(" ") || "0s";
+}
+
+export const sortTriggers = (rows: Trigger[]) =>
+  [...rows].sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || (a.next ?? Infinity) - (b.next ?? Infinity) || a.id - b.id);
+
+/** Triggers tab columns. `now` is unix seconds. */
+export function triggerCols(t: Trigger, now: number): { schedule: string; state: string } {
+  const iv = fmtSpan(t.interval ?? 0);
+  const schedule = t.kind === "at" ? `at ${timeOf(t.at)}`
+    : t.kind === "every" ? `every ${iv}${(t.interval ?? 0) >= 3600 ? ` from ${timeOf(t.start)}` : ""}`
+    : `when ${t.cmd}`;
+  let state: string;
+  if (t.status === "cancelled") state = "cancelled";
+  else if (t.status === "expired") state = "gave up";
+  else if (t.status === "done") {
+    const late = t.kind === "at" && t.last != null && t.at != null ? t.last - t.at : 0;
+    state = `done · fired ${timeOf(t.last ?? undefined)}${late >= 60 ? ` (late ${fmtSpan(late)})` : ""}`;
+  } else if (t.kind === "when")
+    state = [`every ${iv}`, t.deadline != null && `gives up in ${fmtSpan(t.deadline - now)}`, t.last_exit != null && `last exit ${t.last_exit}`]
+      .filter(Boolean).join(" · ");
+  else state = [t.next != null && `next in ${fmtSpan(t.next - now)}`, t.fires > 0 && `fired ${t.fires}×`].filter(Boolean).join(" · ");
+  return { schedule, state };
+}
 
 export const isImage = (name: string) => /\.(png|jpe?g|gif|webp|svg)$/i.test(name);
 

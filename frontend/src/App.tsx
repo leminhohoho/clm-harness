@@ -6,9 +6,10 @@ import { AgentSettings, NewAgent } from "./Dialogs";
 import { FilesView } from "./FilesView";
 import { Avatar, Sidebar, working, type Notify } from "./Sidebar";
 import { TraceView } from "./TraceView";
+import { TriggersView } from "./TriggersView";
 import { useEvents, useNotify } from "./ws";
 
-const TABS = ["chat", "trace", "context", "files"] as const;
+const TABS = ["chat", "trace", "context", "files", "triggers"] as const;
 type Tab = (typeof TABS)[number];
 
 function Focus({ until }: { until: number | null | undefined }) {
@@ -104,6 +105,7 @@ export function App() {
     : tab === "chat" ? <ChatView live={live} profile={cur.name} />
     : tab === "trace" ? <TraceView live={live} profile={cur.name} />
     : tab === "context" ? <ContextView live={live} profile={cur.name} />
+    : tab === "triggers" ? <TriggersView live={live} profile={cur.name} />
     : <FilesView profile={cur.name} />;
 
   return (

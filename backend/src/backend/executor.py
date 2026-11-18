@@ -64,11 +64,9 @@ class Executor:
         return m
 
     def _marks(self, jid: int) -> tuple[str, list[str]]:
-        """(log without image marker lines, marker lines), markers normalized."""
+        """(log without image marker lines, marker lines)."""
         p = self.jobs / str(jid) / "out.log"
-        rest, marks = images.split(p.read_text(errors="replace")) if p.exists() else ("", [])
-        images.normalize_markers(marks, self.agent)
-        return rest, marks
+        return images.split(p.read_text(errors="replace")) if p.exists() else ("", [])
 
     def _output(self, jid: int) -> str:
         """Truncated log with the image markers hoisted after it (they survive truncation)."""

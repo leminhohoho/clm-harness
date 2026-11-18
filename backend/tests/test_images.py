@@ -80,3 +80,35 @@ def test_split_markers():
     rest, marks = images.split(log)
     assert marks == ["[[IMAGE .harness/images/1.png]]"]
     assert rest == "a\nb\n  [[IMAGE .harness/images/2.png]]\n"
+
+
+def test_unreadable_images_become_text_and_cost_nothing(tmp_path, monkeypatch):
+    img(tmp_path / ".harness/images/1.png", (20, 20))
+    (tmp_path / ".harness/images/2.png").write_bytes(b"\x89PNG\r\n\x1a\n garbage")
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+    text = "[[IMAGE .harness/images/1.png]]\n[[IMAGE .harness/images/2.png]]"
+    assert images.parts(text, tmp_path) == [{"type": "text", "text": "[image unreadable: .harness/images/1.png]\n"
+                                                                   "[image unreadable: .harness/images/2.png]"}]
+    assert tokens(text, tmp_path) == len(text) // 4
+
+
+def test_parts_normalizes_before_sending(tmp_path):
+    p = img(tmp_path / ".harness/images/1.png", (3000, 100))
+    images.parts("[[IMAGE .harness/images/1.png]]", tmp_path)
+    with Image.open(p) as im:
+        assert im.size == (1568, 52)
+
+
+def test_jpeg_without_rotation_not_reencoded(tmp_path):
+    p = img(tmp_path / "1.jpg", (40, 10), "JPEG")
+    data = p.read_bytes()
+    images.normalize(p)
+    assert p.read_bytes() == data
+
+
+def test_tokens_ignore_markers_in_assistant_turns(tmp_path):
+    from backend.context import Msg, render
+    img(tmp_path / ".harness/images/1.png", (300, 100))
+    m = "[[IMAGE .harness/images/1.png]]"
+    text = render([Msg("user", m), Msg("assistant", m), Msg("tool", m)])
+    assert tokens(text, tmp_path) == len(text) // 4 + 80

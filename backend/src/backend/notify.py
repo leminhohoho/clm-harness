@@ -7,7 +7,6 @@ from pathlib import Path
 
 from harness import add_image, append_jsonl
 
-from . import images
 from .events import Events, State, read_jsonl
 
 
@@ -100,14 +99,11 @@ class Notifier:
         if names:
             lines.append("attachments: " + ", ".join(
                 f".harness/inbox/{i}/files/{n} ({fmt_size((d / 'files' / n).stat().st_size)})" for n in names))
-        marks = []
-        for n in names:  # image attachments are shown directly
+        for n in names:  # image attachments are shown directly (normalized when first sent)
             try:
-                marks.append(add_image(d / "files" / n, self.path.parent))
+                lines.append(add_image(d / "files" / n, self.path.parent))
             except ValueError:
                 continue  # not an image: path only
-        images.normalize_markers(marks, self.path.parent.parent)
-        lines += marks
         (d / "opened").touch()
         return "\n".join(lines)
 

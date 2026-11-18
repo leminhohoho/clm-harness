@@ -131,14 +131,12 @@ async def test_startup_adopts_live_foreground_run_as_detached(parts):
 
 
 
-async def test_look_markers_survive_truncation_and_are_normalized(parts):
+async def test_look_markers_survive_truncation(parts):
     from PIL import Image
     Image.new("RGB", (3000, 100)).save(parts.agent / "big.png")
     out = await ex(parts).run("import harness as h\nprint('x' * 20000)\nh.look('big.png')\nprint('y' * 20000)")
     assert "chars omitted" in out and out.endswith("y\n[[IMAGE .harness/images/1.png]]")
     assert out.count("[[IMAGE") == 1
-    with Image.open(parts.hdir / "images/1.png") as im:
-        assert max(im.size) == 1568
 
 
 async def test_detached_job_markers_follow_finish_notification(parts):

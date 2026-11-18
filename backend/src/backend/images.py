@@ -27,25 +27,16 @@ def normalize(path: Path) -> None:
     if ok.exists() or not path.exists():
         return
     with Image.open(path) as im:
-        fmt = im.format
-        out = ImageOps.exif_transpose(im)
-        changed = out is not im or getattr(im, "n_frames", 1) > 1
-        if max(out.size) > MAX_SIDE:
-            out.thumbnail((MAX_SIDE, MAX_SIDE))
-            changed = True
+        im.load()  # full decode: unreadable images raise here, before they are ever sent
+        fmt, frames = im.format, getattr(im, "n_frames", 1)
+        rotated = im.getexif().get(0x0112, 1) != 1
+        changed = rotated or frames > 1 or max(im.size) > MAX_SIDE
         if changed:
-            out.load()
+            out = ImageOps.exif_transpose(im) if rotated else im.copy()
+            out.thumbnail((MAX_SIDE, MAX_SIDE))
     if changed:
         out.save(path, fmt, **({"quality": 90} if fmt in ("JPEG", "WEBP") else {}))
     ok.touch()
-
-
-def normalize_markers(marks: list[str], base: Path) -> None:
-    for m in marks:
-        try:
-            normalize(Path(base) / MARKER.match(m)[1])
-        except OSError:
-            pass  # unreadable image: parts() / tokens() handle it softly
 
 
 def _data_url(p: Path) -> str:
@@ -54,7 +45,8 @@ def _data_url(p: Path) -> str:
 
 
 def parts(content: str, base: Path) -> str | list[dict]:
-    """Plain string without markers; else text/image_url parts in text order. Missing file → text note."""
+    """Plain string without markers; else text/image_url parts in text order. An image is normalized before it is
+    first sent; a missing or unreadable one becomes a text note."""
     if not MARKER.search(content):
         return content
     out: list[dict] = []
@@ -71,10 +63,14 @@ def parts(content: str, base: Path) -> str | list[dict]:
         if p is None:
             text.append(line)
             continue
-        try:
-            url = _data_url(p)
-        except OSError:
+        if not p.exists():
             text.append(f"[image missing: {m[1]}]")
+            continue
+        try:
+            normalize(p)
+            url = _data_url(p)
+        except Exception:  # noqa: BLE001 — bomb, garbage, truncated: never fail the model call
+            text.append(f"[image unreadable: {m[1]}]")
             continue
         flush()
         out.append({"type": "image_url", "image_url": {"url": url}})
@@ -89,12 +85,21 @@ def _cost(path: str, mtime: int) -> int:
     return min(CAP, math.ceil(w * h / 750))
 
 
+_TURN_OR_MARK = re.compile(r"^(?:\[\[CTX_TURN \d+ role=(\w+)\]\]|" + MARKER.pattern[1:-1] + "$)", re.M)
+
+
 def estimate(content: str, base: Path) -> int:
-    n = 0
-    for m in MARKER.finditer(content):
-        p = Path(base) / m[1]
+    """Image tokens for markers outside assistant turns (those stay text). Unreadable images count 0."""
+    n, role = 0, None
+    for m in _TURN_OR_MARK.finditer(content):
+        if m[1]:
+            role = m[1]
+            continue
+        if role == "assistant":
+            continue
+        p = Path(base) / m[2]
         try:
             n += _cost(str(p), p.stat().st_mtime_ns)
-        except OSError:
+        except Exception:  # noqa: BLE001
             pass
     return n

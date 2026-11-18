@@ -187,5 +187,3 @@ def test_inlined_message_shows_image_attachments(tmp_path):
     lines = n.deliver()[0].split("\n")
     assert lines[2].startswith("attachments: .harness/inbox/3/files/notes.txt (5 B), .harness/inbox/3/files/shot.png")
     assert lines[3:] == ["[[IMAGE .harness/images/1.png]]"]
-    with Image.open(hdir / "images/1.png") as im:
-        assert im.size == (1568, 39)

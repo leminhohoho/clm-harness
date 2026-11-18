@@ -161,29 +161,92 @@ def test_ws_unknown_profile_closes_4404(data):
         assert e.value.code == 4404
 
 
+CHAT = ["/chat/completions"]
+MODELS = [{"id": "deepseek/a", "name": "A", "context_length": 1000, "supported_endpoints": CHAT, "object": "model"},
+          {"id": "claude-x", "name": "X", "context_length": 9, "supported_endpoints": ["/messages"]},
+          {"id": "z/b", "name": "B", "context_length": 5, "supported_endpoints": ["/messages", *CHAT]}]
+
+
 class Gateway(BaseHTTPRequestHandler):
+    posts: list[dict] = []
+
+    def reply(self, code, body):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
     def do_GET(self):
         ok = self.path == "/v1/models" and self.headers["User-Agent"].startswith("clm-harness")
-        body = json.dumps({"data": [{"id": i} for i in ["deepseek/a", "claude-x", "gpt-5", "z/b"]]}).encode()
-        self.send_response(200 if ok else 403)
-        self.end_headers()
-        self.wfile.write(body)
+        self.reply(200 if ok else 403, {"data": MODELS})
+
+    def do_POST(self):
+        """/chat/completions: deepseek/a reasons, z/quiet never does, z/refuse can't turn thinking off, z/boom is down."""
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Gateway.posts.append(req)
+        m, e = req["model"], req.get("reasoning_effort")
+        if self.path != "/v1/chat/completions" or not self.headers["User-Agent"].startswith("clm-harness"):
+            return self.reply(403, {})
+        if m == "z/boom":
+            return self.reply(500, {"error": {"message": "upstream down"}})
+        if m == "z/refuse" and e == "off":
+            return self.reply(400, {"error": {"message": f'Model "{m}" does not support reasoning_effort "off".',
+                                              "type": "invalid_request_error", "param": "reasoning_effort"}})
+        rt = 0 if m == "z/quiet" or e == "off" else 1
+        self.reply(200, {"choices": [{"message": {"content": "h"}}],
+                         "usage": {"completion_tokens": 1, "completion_tokens_details": {"reasoning_tokens": rt}}})
 
     def log_message(self, *a):
         pass
 
 
-def test_models_route_lists_all_and_caches(data, monkeypatch):
+@pytest.fixture
+def gateway(monkeypatch):
+    srv = HTTPServer(("127.0.0.1", 0), Gateway)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
+    Gateway.posts = []
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_models_route_lists_chat_models_and_caches(data, monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")  # nothing listens: gateway down
     with client(data) as c:
         assert c.get("/api/models").json() == []
         srv = HTTPServer(("127.0.0.1", 0), Gateway)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
-        assert c.get("/api/models").json() == ["deepseek/a", "claude-x", "gpt-5", "z/b"]
+        want = [{"id": "deepseek/a", "name": "A", "context_length": 1000}, {"id": "z/b", "name": "B", "context_length": 5}]
+        assert c.get("/api/models").json() == want  # /messages-only models dropped
         srv.shutdown()
         srv.server_close()
-        assert c.get("/api/models").json() == ["deepseek/a", "claude-x", "gpt-5", "z/b"]  # cached after first success
+        assert c.get("/api/models").json() == want  # cached after first success
+
+
+def test_check_effort_route(data, gateway):
+    with client(data) as c:
+        chk = lambda m, e: c.post("/api/models/check", json={"model": m, "effort": e})
+        assert chk("deepseek/a", "high").json() == {"ok": True, "reasoning": True}
+        assert Gateway.posts[-1]["max_tokens"] == 1 and Gateway.posts[-1]["reasoning_effort"] == "high"
+        assert chk("z/quiet", "low").json() == {"ok": True, "reasoning": False}
+        assert chk("z/refuse", "off").json() == {"ok": False, "error": 'Model "z/refuse" does not support reasoning_effort "off".'}
+        r = chk("z/boom", "high").json()
+        assert r["ok"] is None and "500" in r["error"]
+        assert chk("deepseek/a", None).status_code == 422 and chk("deepseek/a", "bogus").status_code == 422
+        n = len(Gateway.posts)
+        assert chk("deepseek/a", "high").json() == {"ok": True, "reasoning": True}
+        assert chk("z/refuse", "off").json()["ok"] is False
+        assert len(Gateway.posts) == n  # definitive answers are cached
+        chk("z/boom", "high")
+        assert len(Gateway.posts) == n + 1  # "couldn't check" is not
+
+
+def test_check_effort_gateway_down(data, monkeypatch):
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    with client(data) as c:
+        r = c.post("/api/models/check", json={"model": "deepseek/a", "effort": "low"}).json()
+        assert r["ok"] is None and r["error"]
 
 
 def test_watcher_reports_opened_and_sub_usage(data):

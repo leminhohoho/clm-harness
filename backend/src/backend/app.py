@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -27,7 +28,8 @@ TOOL = {"type": "function", "function": {
                    "required": ["code"]},
 }}
 FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash"
-Effort = Literal["off", "low", "medium", "high", "xhigh", "max"] | None  # None: send nothing, model's default
+Level = Literal["off", "low", "medium", "high", "xhigh", "max"]  # what the gateway accepts as reasoning_effort
+Effort = Level | None  # None: send nothing, the model's own default
 
 
 def default_model(model_id: str, effort: str | None):
@@ -36,12 +38,39 @@ def default_model(model_id: str, effort: str | None):
                       api_key=os.environ.get("OPENAI_API_KEY"), timeout=600, max_retries=2).bind_tools([TOOL])
 
 
-def gateway_models() -> list[str]:
-    """Every model id the gateway lists on /models."""
-    req = urllib.request.Request(os.environ.get("OPENAI_BASE_URL", "").rstrip("/") + "/models", headers={
-        "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', '')}", "User-Agent": "clm-harness/1.0"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return [m["id"] for m in json.load(r)["data"]]
+def gateway(path: str, body: dict | None = None, timeout: float = 10):
+    """JSON from the gateway (GET, or POST with `body`); urllib's own User-Agent gets a Cloudflare 403."""
+    req = urllib.request.Request(os.environ.get("OPENAI_BASE_URL", "").rstrip("/") + path,
+                                 data=body and json.dumps(body).encode(), headers={
+        "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', '')}", "User-Agent": "clm-harness/1.0",
+        "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def gateway_models() -> list[dict]:
+    """The gateway's models usable over /chat/completions."""
+    return [{k: m.get(k) for k in ("id", "name", "context_length")} for m in gateway("/models")["data"]
+            if "/chat/completions" in m.get("supported_endpoints", ["/chat/completions"])]
+
+
+def check_effort(model: str, effort: str) -> dict:
+    """1-token call: ok True (+ whether it reasoned), False (gateway refuses the level), None (couldn't tell)."""
+    try:
+        r = gateway("/chat/completions", {"model": model, "messages": [{"role": "user", "content": "hi"}],
+                                          "max_tokens": 1, "reasoning_effort": effort}, timeout=30)
+        return {"ok": True, "reasoning": ((r.get("usage") or {}).get("completion_tokens_details") or {})
+                .get("reasoning_tokens", 0) > 0}
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read()).get("error") or {}
+        except ValueError:
+            err = {}
+        if e.code == 400 and (err.get("param") == "reasoning_effort" or "reasoning_effort" in err.get("message", "")):
+            return {"ok": False, "error": err["message"]}
+        return {"ok": None, "error": f"gateway {e.code}: {err.get('message') or e.reason}"}
+    except Exception as e:
+        return {"ok": None, "error": str(e)}
 
 
 def inside(r: Runtime, path: str) -> Path:
@@ -68,9 +97,15 @@ class ModelChange(BaseModel):
     effort: Effort = None
 
 
+class EffortCheck(BaseModel):
+    model: str = Field(min_length=1)
+    effort: Level
+
+
 def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
     profiles = Profiles(Path(data_dir or os.environ.get("DATA_DIR", "/data")), model_factory or default_model)
-    models: list[str] = []
+    models: list[dict] = []
+    checks: dict[tuple[str, str], dict] = {}  # definitive (model, effort) answers; the gateway's rules rarely change
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -105,6 +140,15 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
             except Exception:
                 return []
         return models
+
+    @app.post("/api/models/check")
+    async def check_model_effort(p: EffortCheck):
+        if (p.model, p.effort) not in checks:
+            r = await asyncio.to_thread(check_effort, p.model, p.effort)
+            if r["ok"] is None:
+                return r
+            checks[p.model, p.effort] = r
+        return checks[p.model, p.effort]
 
     @app.post("/api/p/{name}/messages")
     async def post_message(name: str, text: str = Form(""), files: list[UploadFile] = []):

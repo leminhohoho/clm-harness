@@ -270,3 +270,49 @@ def test_inbox_reply_data(hdir):
     p.write_text(json.dumps({**json.loads(p.read_text()), "reply_to": 7, "data": {"size": "M", "n": 3}}))
     assert (h.inbox[1].reply_to, h.inbox[1].data) == (None, None)
     assert (h.inbox[2].reply_to, h.inbox[2].data) == (7, {"size": "M", "n": 3})
+
+
+@pytest.fixture
+def ports_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PUBLIC_HOST", "box.ts.net")
+    monkeypatch.setenv("PORTS", "9000-9002")
+
+    def as_profile(name):
+        d = tmp_path / name / ".harness"
+        d.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("HARNESS_DIR", str(d))
+    return as_profile
+
+
+def test_port_leases_lowest_free_and_reuses_name(ports_env):
+    ports_env("a")
+    assert h.port("dash") == (9000, "https://box.ts.net:9000/")
+    assert h.port("api") == (9001, "https://box.ts.net:9001/")
+    assert h.port("dash")[0] == 9000
+    assert {(p["port"], p["name"]) for p in h.ports} == {(9000, "dash"), (9001, "api")}
+    h.release("dash")
+    assert h.port("new")[0] == 9000
+
+
+def test_ports_isolated_across_profiles_and_exhaustion_lists_holders(ports_env):
+    ports_env("a")
+    h.port("dash")
+    ports_env("b")
+    assert h.port("dash")[0] == 9001  # same name, other profile: different port
+    h.port("x")
+    assert [p["name"] for p in h.ports] == ["dash", "x"]
+    h.release("nope")  # releasing an unknown name is harmless
+    with pytest.raises(RuntimeError, match="9000.*a.*dash"):
+        h.port("y")
+    ports_env("a")
+    h.release("dash")
+    ports_env("b")
+    assert h.port("y")[0] == 9000
+
+
+def test_port_without_public_host_raises(ports_env, monkeypatch):
+    ports_env("a")
+    monkeypatch.delenv("PUBLIC_HOST")
+    with pytest.raises(RuntimeError, match="PUBLIC_HOST"):
+        h.port("dash")

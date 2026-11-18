@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job",
-           "at", "every", "when", "triggers", "cancel", "look"]
+           "at", "every", "when", "triggers", "cancel", "look", "port", "ports", "release"]
 
 
 def _dir() -> Path:
@@ -285,7 +285,68 @@ def kill(jid: int) -> None:
         pass
 
 
+# --- ports -----------------------------------------------------------------
+
+def _data_dir() -> Path:
+    return Path(os.environ.get("DATA_DIR") or _dir().resolve().parent.parent)
+
+
+def _profile() -> str:
+    return _dir().resolve().parent.name
+
+
+def update_leases(fn, data_dir: Path | None = None):
+    """Run fn(leases) under an exclusive lock on DATA_DIR/.ports.json; fn mutates the dict in place."""
+    root = Path(data_dir) if data_dir else _data_dir()
+    with open(root / ".ports.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        f = root / ".ports.json"
+        leases = _read_json(f) if f.exists() else {}
+        out = fn(leases)
+        write_json(f, leases)
+        return out
+
+
+def port(name: str) -> tuple[int, str]:
+    """Lease a port for this profile under `name` (same name → same port); returns (port, url)."""
+    host = os.environ.get("PUBLIC_HOST")
+    if not host:
+        raise RuntimeError("PUBLIC_HOST is not set; ask the user to configure it")
+    lo, hi = map(int, os.environ.get("PORTS", "9000-9009").split("-"))
+    me = _profile()
+
+    def lease(leases):
+        for p, l in leases.items():
+            if (l["profile"], l["name"]) == (me, name):
+                return int(p)
+        for p in range(lo, hi + 1):
+            if str(p) not in leases:
+                leases[str(p)] = {"profile": me, "name": name, "ts": time.time()}
+                return p
+        held = ", ".join(f"{p}: {l['profile']}/{l['name']}" for p, l in sorted(leases.items()))
+        raise RuntimeError(f"all ports {lo}-{hi} are leased ({held}); h.release one of yours")
+    p = update_leases(lease)
+    return p, f"https://{host}:{p}/"
+
+
+def release(name: str) -> None:
+    me = _profile()
+    update_leases(lambda ls: [ls.pop(p) for p, l in list(ls.items()) if (l["profile"], l["name"]) == (me, name)])
+
+
+def drop_leases(profile: str, data_dir: Path) -> None:
+    update_leases(lambda ls: [ls.pop(p) for p, l in list(ls.items()) if l["profile"] == profile], data_dir)
+
+
+def _ports() -> list[dict]:
+    f, me = _data_dir() / ".ports.json", _profile()
+    leases = _read_json(f) if f.exists() else {}
+    return sorted(({"port": int(p), **l} for p, l in leases.items() if l["profile"] == me), key=lambda l: l["port"])
+
+
 def __getattr__(name):
+    if name == "ports":
+        return _ports()
     if name == "jobs":
         return _jobs()
     if name == "triggers":

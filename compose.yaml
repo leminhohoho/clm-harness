@@ -6,6 +6,7 @@ services:
       - ./data:/data # profiles root (one agent folder each); on a remote DOCKER_HOST this path lives on the remote machine
     init: true # reap orphaned jobs started by h.spawn
     expose: ["8000"]
+    ports: ["127.0.0.1:9000-9009:9000-9009"] # agent web apps (h.port); tailscale serve exposes them on tailnet HTTPS
     restart: unless-stopped
 
   frontend:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from harness import write_json
+from harness import drop_leases, write_json
 
 from .events import Events, State, tail
 from .executor import Executor
@@ -149,6 +149,7 @@ class Profiles:
         del self.runtimes[name]
         await r.stop()
         r.executor.kill_all()
+        drop_leases(name, self.root)
         shutil.rmtree(r.dir)
 
     async def stop_all(self) -> None:

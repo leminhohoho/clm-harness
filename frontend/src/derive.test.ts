@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatItems, splitImages, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, liveReplies, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
+import { chatItems, splitImages, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, liveReplies, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev, fmtCtx, modelOptions, rollback, agentSub } from "./derive";
 
 describe("formatters", () => {
   test("tokens", () => {
@@ -294,5 +294,40 @@ describe("splitImages", () => {
       { image: ".harness/images/2.jpg" },
       { text: "[[IMAGE src/x.png]]\n [[IMAGE .harness/images/3.png]]" },
     ]);
+  });
+});
+
+describe("model + reasoning pickers", () => {
+  const list = [
+    { id: "deepseek/a", name: "A", context_length: 1_000_000 },
+    { id: "moonshotai/Kimi-K2.5", name: "Kimi", context_length: 262_144 },
+    { id: "deepseek/b", name: "B", context_length: 128_000 },
+    { id: "gpt-5", name: "GPT", context_length: null },
+  ];
+  test("context length reads as k / M", () => {
+    expect([262_144, 128_000, 1_000_000, 1_048_576, 1_050_000].map(fmtCtx)).toEqual(["262k", "128k", "1M", "1M", "1.1M"]);
+    expect(fmtCtx(null)).toBe("");
+  });
+  test("models group by provider in first-seen order, labelled without the provider", () => {
+    expect(modelOptions(list, "")).toEqual([
+      { value: "deepseek/a", label: "a", meta: "1M", group: "deepseek" },
+      { value: "deepseek/b", label: "b", meta: "128k", group: "deepseek" },
+      { value: "moonshotai/Kimi-K2.5", label: "Kimi-K2.5", meta: "262k", group: "moonshotai" },
+      { value: "gpt-5", label: "gpt-5", meta: "", group: "other" },
+    ]);
+  });
+  test("filter is a case-insensitive substring of the full id", () => {
+    expect(modelOptions(list, "KIMI").map((o) => o.value)).toEqual(["moonshotai/Kimi-K2.5"]);
+    expect(modelOptions(list, "seek/").map((o) => o.value)).toEqual(["deepseek/a", "deepseek/b"]);
+    expect(modelOptions(list, "nope")).toEqual([]);
+  });
+  test("a refused level rolls back to the saved one, or to default when the saved one is what got refused", () => {
+    expect(rollback("high", "off")).toBe("high");
+    expect(rollback("off", "off")).toBeNull();
+    expect(rollback(null, "low")).toBeNull();
+  });
+  test("sidebar subtitle shows the level only when one is set", () => {
+    expect(agentSub({ name: "a", model: "x/m", effort: "high", state: "idle" })).toBe("x/m · high");
+    expect(agentSub({ name: "a", model: "x/m", effort: null, state: "idle" })).toBe("x/m");
   });
 });

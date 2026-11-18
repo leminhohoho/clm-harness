@@ -165,6 +165,29 @@ export const api = (profile: string) => `/api/p/${encodeURIComponent(profile)}`;
 export const rawUrl = (profile: string, path: string, download = false) =>
   `${api(profile)}/raw/${path.split("/").map(encodeURIComponent).join("/")}${download ? "?download=1" : ""}`;
 
+export type Seg = { text: string } | { image: string };
+const MARKER = /^\[\[IMAGE (\.harness\/images\/[^/\]\s]+)\]\]$/;
+
+/** Split text at image marker lines (`[[IMAGE .harness/images/<file>]]`) into text and image segments, in order. */
+export function splitImages(text: string): Seg[] {
+  const out: Seg[] = [];
+  let buf: string[] = [];
+  const flush = () => {
+    if (buf.length) out.push({ text: buf.join("\n") });
+    buf = [];
+  };
+  for (const line of text.split("\n")) {
+    const m = MARKER.exec(line);
+    if (!m) buf.push(line);
+    else {
+      flush();
+      out.push({ image: m[1] });
+    }
+  }
+  flush();
+  return out;
+}
+
 /** One row of the /ws stream: an agent_message from any agent. */
 export type Push = { agent: string; seq: number; ts: number; text: string; files: FileRef[] };
 export type View = { visible: boolean; focused: boolean; agent: string | null; tab: string; pane: "list" | "agent" };

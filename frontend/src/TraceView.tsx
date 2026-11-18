@@ -1,8 +1,8 @@
 import hljs from "highlight.js/lib/common";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { follow, Gap, Loading, Md, usePinnedBottom } from "./ChatView";
-import { api, firstIndex, fmtCost, fmtDur, fmtTok, pct, traceCards, type Card, type Ev, type Usage } from "./derive";
+import { api, firstIndex, fmtCost, fmtDur, fmtTok, pct, rawUrl, splitImages, traceCards, type Card, type Ev, type Usage } from "./derive";
 import { useFresh, useHistory } from "./ws";
 
 const Code = memo(({ code }: { code: string }) => {
@@ -21,6 +21,23 @@ function Output({ text }: { text: string }) {
   );
 }
 
+/** Text with image marker lines rendered as thumbnails (click opens the raw file). */
+function WithImages({ text, profile, render }: { text: string; profile: string; render: (t: string) => ReactNode }) {
+  return (
+    <>
+      {splitImages(text).map((s, i) =>
+        "image" in s ? (
+          <a key={i} className="thumb" href={rawUrl(profile, s.image)} target="_blank" rel="noreferrer">
+            <img src={rawUrl(profile, s.image)} alt={s.image} loading="lazy" />
+          </a>
+        ) : (
+          <Fragment key={i}>{render(s.text)}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 const meta = (u: Usage) =>
   `${u.model} · ${fmtTok(u.tin)} in / ${fmtTok(u.tout)} out · ${u.tin ? pct(u.cached / u.tin) : "0%"} cached · ${fmtCost(u.cost)} · ${fmtDur(u.latency)}`;
 
@@ -33,14 +50,14 @@ function Box({ kind, label, info, children }: { kind: string; label: string; inf
   );
 }
 
-function Body({ c }: { c: Card }) {
+function Body({ c, profile }: { c: Card; profile: string }) {
   if (c.kind === "thinking")
     return <Box kind="thinking" label="Thinking" info={c.usage && meta(c.usage)}>{c.text && <Md text={c.text} />}</Box>;
   if (c.kind === "exec")
     return (
       <Box kind="exec" label="Executing">
         {c.code != null && <Code code={c.code} />}
-        {c.output != null ? <Output text={c.output} /> : <div className="dim">running…</div>}
+        {c.output != null ? <WithImages text={c.output} profile={profile} render={(t) => <Output text={t} />} /> : <div className="dim">running…</div>}
       </Box>
     );
   const e = c.e;
@@ -48,7 +65,11 @@ function Body({ c }: { c: Card }) {
     case "usage":
       return <Box kind="llm" label="LLM call" info={meta(e)} />;
     case "notification":
-      return <Box kind="note" label="Notification"><div className="dim pre">{e.text}</div></Box>;
+      return (
+        <Box kind="note" label="Notification">
+          <WithImages text={e.text} profile={profile} render={(t) => <div className="dim pre">{t}</div>} />
+        </Box>
+      );
     case "user_message":
       return <Box kind="msg" label={`Message #${e.id}`} info={`${e.text.length} chars${e.attachments.length ? ` · ${e.attachments.join(", ")}` : ""}`} />;
     case "agent_message":
@@ -72,13 +93,13 @@ function Body({ c }: { c: Card }) {
   }
 }
 
-type CardProps = { c: Card; fresh: boolean };
+type CardProps = { c: Card; fresh: boolean; profile: string };
 // cards are rebuilt on every update; their fields are event values that never change, so compare those
 const sameCard = (a: CardProps, b: CardProps) => {
   const x = a.c as Record<string, unknown>, y = b.c as Record<string, unknown>, keys = Object.keys(x);
-  return a.fresh === b.fresh && keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
+  return a.fresh === b.fresh && a.profile === b.profile && keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
 };
-const CardRow = memo(({ c, fresh }: CardProps) => <div className={`vrow ${fresh ? "fresh" : ""}`}><Body c={c} /></div>, sameCard);
+const CardRow = memo(({ c, fresh, profile }: CardProps) => <div className={`vrow ${fresh ? "fresh" : ""}`}><Body c={c} profile={profile} /></div>, sameCard);
 
 /** The agent's current state as a ticking card, shown while it isn't idle. */
 function LiveCard({ state, since }: { state: string; since?: number }) {
@@ -125,7 +146,7 @@ export const TraceView = memo(function TraceView({ live, profile }: { live: Ev[]
           startReached={loadOlder}
           computeItemKey={(_, c) => c.seq}
           components={{ Header: Loading, Footer: Gap }}
-          itemContent={(_, c) => <CardRow c={c} fresh={fresh(c.seq)} />}
+          itemContent={(_, c) => <CardRow c={c} fresh={fresh(c.seq)} profile={profile} />}
         />
       )}
       {state !== "idle" && <LiveCard state={state} since={st?.ts} />}

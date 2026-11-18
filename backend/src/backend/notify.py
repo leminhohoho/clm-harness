@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from harness import append_jsonl
+from harness import add_image, append_jsonl
 
 from .events import Events, State, read_jsonl
 
@@ -99,6 +99,11 @@ class Notifier:
         if names:
             lines.append("attachments: " + ", ".join(
                 f".harness/inbox/{i}/files/{n} ({fmt_size((d / 'files' / n).stat().st_size)})" for n in names))
+        for n in names:  # image attachments are shown directly (normalized when first sent)
+            try:
+                lines.append(add_image(d / "files" / n, self.path.parent))
+            except ValueError:
+                continue  # not an image: path only
         (d / "opened").touch()
         return "\n".join(lines)
 

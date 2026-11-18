@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatItems, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
+import { chatItems, splitImages, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
 
 describe("formatters", () => {
   test("tokens", () => {
@@ -261,5 +261,20 @@ describe("triggers", () => {
     expect(triggerCols(t({ id: 2, kind: "every", interval: 300, start: 0, status: "cancelled", next: 2000 }), now).state).toBe("cancelled");
     expect(triggerCols(t({ id: 5, kind: "every", interval: 86400, start: 0, next: now + 3600, fires: 4 }), now).state).toBe("next in 1h · fired 4×");
     expect(triggerCols(t({ id: 3, kind: "at", at: 500, status: "done", fires: 1, last: 1220 }), now).state).toMatch(/^done · fired \d\d:\d\d \(late 12m\)$/);
+  });
+});
+
+describe("splitImages", () => {
+  test("no markers: one text segment", () => {
+    expect(splitImages("exit 0\nok")).toEqual([{ text: "exit 0\nok" }]);
+  });
+  test("markers become image segments in order; other marker-shaped lines stay text", () => {
+    const t = "exit 0 · 1s\nout\n[[IMAGE .harness/images/1.png]]\n[[IMAGE .harness/images/2.jpg]]\n[[IMAGE src/x.png]]\n [[IMAGE .harness/images/3.png]]";
+    expect(splitImages(t)).toEqual([
+      { text: "exit 0 · 1s\nout" },
+      { image: ".harness/images/1.png" },
+      { image: ".harness/images/2.jpg" },
+      { text: "[[IMAGE src/x.png]]\n [[IMAGE .harness/images/3.png]]" },
+    ]);
   });
 });

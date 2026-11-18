@@ -127,3 +127,24 @@ async def test_startup_adopts_live_foreground_run_as_detached(parts):
     e2.startup()
     assert meta(parts, 1)["detached"] is True
     assert await until(parts.notifier.has_pending, tick=e2.poll)
+
+
+
+
+async def test_look_markers_survive_truncation(parts):
+    from PIL import Image
+    Image.new("RGB", (3000, 100)).save(parts.agent / "big.png")
+    out = await ex(parts).run("import harness as h\nprint('x' * 20000)\nh.look('big.png')\nprint('y' * 20000)")
+    assert "chars omitted" in out and out.endswith("y\n[[IMAGE .harness/images/1.png]]")
+    assert out.count("[[IMAGE") == 1
+
+
+async def test_detached_job_markers_follow_finish_notification(parts):
+    from PIL import Image
+    Image.new("RGB", (10, 10)).save(parts.agent / "a.png")
+    e = ex(parts, timeout=1.5)
+    out = await e.run("import harness as h, time\nh.look('a.png')\ntime.sleep(2.5)\nh.look('a.png')")
+    assert out.endswith("[[IMAGE .harness/images/1.png]]")
+    assert await until(parts.notifier.has_pending, tick=e.poll)
+    note = parts.notifier.deliver()[0]
+    assert note.startswith("[notify] job #1 finished") and note.endswith("out.log\n[[IMAGE .harness/images/2.png]]")

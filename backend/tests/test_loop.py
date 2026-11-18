@@ -214,3 +214,35 @@ async def test_deleted_inbox_message_does_not_kill_loop(parts, mk):
     assert a.model.inputs[0][1].content == msg_stub(9, 3, 0)
     parts.notifier.add("[notify] next")
     await idle_after(a, 2)
+
+
+async def test_loop_survives_bomb_and_garbage_images(parts, mk, monkeypatch):
+    from PIL import Image
+    from harness import write_json
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)  # 2× over → DecompressionBombError
+    d = parts.hdir / "inbox/1/files"
+    d.mkdir(parents=True)
+    Image.new("RGB", (20, 20)).save(d / "bomb.png")
+    (d / "junk.png").write_bytes(b"\x89PNG\r\n\x1a\n garbage")
+    write_json(d.parent / "message.json", {"id": 1, "text": "see", "ts": 0, "attachments": ["bomb.png", "junk.png"]})
+    a = mk(call("import harness as h\nh.look('.harness/inbox/1/files/bomb.png')"), say("ok"))
+    parts.notifier.add("[notify] msg #1", msg=1)
+    await idle_after(a, 2)
+    text = lambda c: c if isinstance(c, str) else "\n".join(p.get("text", "") for p in c)  # noqa: E731
+    user, tool = text(a.model.inputs[1][1].content), text(a.model.inputs[1][-1].content)
+    assert "[image unreadable: .harness/images/1.png]" in user and "[image unreadable: .harness/images/2.png]" in user
+    assert "[image unreadable: .harness/images/3.png]" in tool
+    assert a.messages[-1] == Msg("assistant", "ok")
+
+
+async def test_readout_after_look_counts_the_image(parts, mk):
+    from PIL import Image
+    from backend.context import render, tokens
+    Image.new("RGB", (300, 100)).save(parts.agent / "a.png")  # 40 image tokens
+    a = mk(call("import harness as h\nh.look('a.png')"), say("ok"))
+    parts.notifier.add("[notify] go")
+    await idle_after(a, 2)
+    body = a.messages[2].content
+    out, readout = body.split("\n\n[context] ")
+    want = len("SYSTEM" + render(a.messages[:2])) // 4 + len(out) // 4 + 40
+    assert readout.startswith(f"{want} / ") and tokens(out, parts.agent) == len(out) // 4 + 40

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job",
-           "at", "every", "when", "triggers", "cancel"]
+           "at", "every", "when", "triggers", "cancel", "look"]
 
 
 def _dir() -> Path:
@@ -106,6 +106,43 @@ def focus(minutes: float) -> float | None:
     until = time.time() + minutes * 60
     write_json(p, {"until": until})
     return until
+
+
+# --- images ----------------------------------------------------------------
+
+_MAGIC = [(b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif")]
+
+
+def image_ext(head: bytes) -> str | None:
+    """'png' | 'jpg' | 'gif' | 'webp' from the first bytes, else None."""
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return next((e for m, e in _MAGIC if head.startswith(m)), None)
+
+
+def add_image(src: str | Path, hdir: Path | None = None) -> str:
+    """Copy an image into .harness/images/<n>.<ext> and return its marker line."""
+    src = Path(src)
+    with open(src, "rb") as f:
+        ext = image_ext(f.read(16))
+    if ext is None:
+        raise ValueError(f"{src} is not a PNG, JPEG, WebP or GIF image; render it to PNG first")
+    root = (hdir or _dir()) / "images"
+    root.mkdir(parents=True, exist_ok=True)
+    n = sum(1 for p in root.iterdir() if p.name[0].isdigit()) + 1
+    while True:
+        try:
+            with open(root / f"{n}.{ext}", "xb") as out, open(src, "rb") as f:
+                shutil.copyfileobj(f, out)
+            return f"[[IMAGE .harness/images/{n}.{ext}]]"
+        except FileExistsError:
+            n += 1
+
+
+def look(paths: str | Path | list[str | Path]) -> None:
+    """Show image(s) to the model: it sees them in this run's result."""
+    for p in [paths] if isinstance(paths, (str, Path)) else paths:
+        print(add_image(p), flush=True)
 
 
 # --- triggers --------------------------------------------------------------

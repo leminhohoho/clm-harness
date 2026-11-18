@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job",
-           "at", "every", "when", "triggers", "cancel", "look"]
+           "at", "every", "when", "triggers", "cancel", "look", "port", "ports", "release"]
 
 
 def _dir() -> Path:

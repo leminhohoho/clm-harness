@@ -149,8 +149,8 @@ class Profiles:
         del self.runtimes[name]
         await r.stop()
         r.executor.kill_all()
-        shutil.rmtree(r.dir)
         drop_leases(name, self.root)
+        shutil.rmtree(r.dir)
 
     async def stop_all(self) -> None:
         await asyncio.gather(*(r.stop() for r in self.runtimes.values()))

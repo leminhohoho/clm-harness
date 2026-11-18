@@ -161,3 +161,13 @@ def test_llm_single_and_list_log_usage(hdir, llm_env):
     assert len(rows) == 4
     assert rows[0]["model"] == "sub" and (rows[0]["in"], rows[0]["out"], rows[0]["cached"]) == (10, 2, 4)
     assert rows[0]["latency"] >= 0
+
+
+def test_focus_writes_and_removes_file(hdir):
+    t = time.time()
+    until = h.focus(25)
+    assert abs(until - (t + 1500)) < 5
+    assert json.loads((hdir / "focus.json").read_text()) == {"until": until}
+    assert h.focus(30) > until  # extends
+    assert h.focus(0) is None and not (hdir / "focus.json").exists()
+    h.focus(0)  # no-op when not focused

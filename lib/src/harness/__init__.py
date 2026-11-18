@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["inbox", "send", "spawn", "jobs", "kill", "llm", "start_job"]
+__all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job"]
 
 
 def _dir() -> Path:
@@ -89,6 +89,20 @@ def send(text: str, files: list[str | Path] | None = None) -> int:
         meta = [{"name": p.name, "size": (d / p.name).stat().st_size} for p in paths]
         f.write(json.dumps({"id": sid, "ts": time.time(), "text": str(text), "files": meta}) + "\n")
     return sid
+
+
+# --- focus -----------------------------------------------------------------
+
+def focus(minutes: float) -> float | None:
+    """Focus for `minutes`: user messages arrive as stubs until then (or until you go idle). 0 ends focus now.
+    Returns the end time (unix ts), or None when ending."""
+    p = _dir() / "focus.json"
+    if minutes <= 0:
+        p.unlink(missing_ok=True)
+        return None
+    until = time.time() + minutes * 60
+    write_json(p, {"until": until})
+    return until
 
 
 # --- jobs ------------------------------------------------------------------

@@ -3,7 +3,7 @@ import json
 
 import harness
 
-from backend.executor import Executor, truncate
+from backend.executor import Executor, agent_env, truncate
 from conftest import until
 
 
@@ -148,3 +148,9 @@ async def test_detached_job_markers_follow_finish_notification(parts):
     assert await until(parts.notifier.has_pending, tick=e.poll)
     note = parts.notifier.deliver()[0]
     assert note.startswith("[notify] job #1 finished") and note.endswith("out.log\n[[IMAGE .harness/images/2.png]]")
+
+
+def test_agent_env_hides_docker_host_and_sets_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCKER_HOST", "ssh://x")
+    env = agent_env(tmp_path / "p/.harness")
+    assert "DOCKER_HOST" not in env and env["DATA_DIR"] == str(tmp_path)

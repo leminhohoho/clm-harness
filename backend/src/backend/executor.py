@@ -40,8 +40,8 @@ def _alive(pid: int, jd: Path) -> bool:
 
 def agent_env(hdir: Path) -> dict:
     """Environment for processes run in the agent folder: harness lib injected, backend venv hidden."""
-    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    return env | {"HARNESS_DIR": str(hdir), "PYTHONPATH": LIB_PATH}
+    env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "DOCKER_HOST")}
+    return env | {"HARNESS_DIR": str(hdir), "PYTHONPATH": LIB_PATH, "DATA_DIR": str(Path(hdir).parent.parent)}
 
 
 class Executor:

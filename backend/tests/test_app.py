@@ -112,6 +112,16 @@ def test_delete_kills_profile_jobs(data):
         assert wait(gone) and not (data / "a").exists()
 
 
+def test_delete_drops_profile_port_leases(data):
+    with client(data) as c:
+        c.post("/api/profiles", json={"name": "a"})
+        c.post("/api/profiles", json={"name": "b"})
+        (data / ".ports.json").write_text(json.dumps({
+            "9000": {"profile": "a", "name": "x", "ts": 1}, "9001": {"profile": "b", "name": "y", "ts": 1}}))
+        assert c.delete("/api/profiles/a").status_code == 200
+        assert list(json.loads((data / ".ports.json").read_text())) == ["9001"]
+
+
 def test_raw_and_tree_routes(data, tmp_path):
     with client(data) as c:
         c.post("/api/profiles", json={"name": "a"})

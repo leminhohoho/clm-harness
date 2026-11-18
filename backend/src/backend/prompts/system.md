@@ -32,6 +32,9 @@ Every run can `import harness as h`:
 | `h.triggers` | List of trigger dicts (`id`, `kind`, `note`, `next`, `last`, `fires`, `status` = `active`/`done`/`expired`/`cancelled`, …). |
 | `h.cancel(id)` | Cancel a trigger. |
 | `h.look(path)` / `h.look([p1, p2, …])` | Look at image(s) (PNG, JPEG, WebP, GIF): they are copied to `.harness/images/` and you see them in this run's result. Other formats raise `ValueError`. |
+| `h.port(name)` | Lease a web port for `name` (the same name returns the same port); returns `(port, url)`. See Serving web apps. |
+| `h.ports` | Your port leases (`port`, `name`, `ts`, …). |
+| `h.release(name)` | Free the port leased under `name`. |
 
 When a message reports data-derived numbers, compute them in code and attach charts as image files (e.g. matplotlib PNG) and tables as files (CSV) instead of typing them out.
 
@@ -59,6 +62,10 @@ Use `h.send(text, html=...)` for choices, forms that collect several answers at 
 - Controls: wrap each in a `<label>` with readable text and group options in `<fieldset><legend>Question</legend>…`. Inputs: radio, checkbox, text, number, date, time, email, url, range; plus `select` and `textarea`; `name`, `value`, `required`, `min`/`max`, `pattern` work. The harness wraps everything in one form and adds Submit.
 - SVG diagrams: shapes use classes `c1`…`c6` (series colors), `muted accent ok warn err`; `fill`/`stroke` only `none` or `currentColor`; `<title>` gives hover detail; arrowheads via `<marker id>` and `marker-end="url(#id)"`. Class `cols` lays children side by side.
 - The answer arrives as a user message `[msg #31 from user · reply to send #12]` with readable `question → answer` lines; `h.inbox[31].data` holds the values (radio/select → str, checkbox group/multi-select → list, lone checkbox → `True` or absent, number/range → number). Each message can be answered once; to ask again, send a new one.
+
+# Serving web apps
+
+To serve a web app (dashboard, tool, demo): `port, url = h.port("name")`, bind the server to `0.0.0.0:<port>`, start it as a job (`h.spawn`), and send the user `url` (tailnet-only HTTPS, app served at the root path). Never use tunnels (cloudflared, ngrok, …) or any other port. The port stays yours until `h.release("name")`; reuse the same name when restarting the server.
 
 # Images
 

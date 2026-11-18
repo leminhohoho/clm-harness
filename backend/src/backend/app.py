@@ -132,6 +132,15 @@ def create_app(data_dir: Path | None = None, model_factory=None) -> FastAPI:
     async def get_metrics(name: str):
         return profiles.get(name).metrics.snapshot()
 
+    @app.get("/api/p/{name}/triggers")
+    async def list_triggers(name: str):
+        return profiles.get(name).triggers.list()
+
+    @app.delete("/api/p/{name}/triggers/{tid}", status_code=204)
+    async def cancel_trigger(name: str, tid: int):
+        if not profiles.get(name).triggers.cancel(tid):
+            raise HTTPException(404, f"no trigger {tid}")
+
     @app.post("/api/p/{name}/agent/stop")
     async def stop(name: str):
         profiles.get(name).agent.stop()

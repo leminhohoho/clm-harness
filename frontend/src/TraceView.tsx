@@ -59,6 +59,8 @@ function Body({ c }: { c: Card }) {
       );
     case "job_update":
       return <Box kind="job" label={`Job #${e.id}`} info={`${e.status}${e.exit != null ? ` · exit ${e.exit}` : ""}${e.cmd ? ` · ${e.cmd}` : ""}`} />;
+    case "trigger_update":
+      return <Box kind="job" label={`Trigger #${e.id}`} info={`${e.status} · fired ${e.fires}×`} />;
     case "context_edit":
       return <Box kind={e.ok ? "ctx" : "ctx bad"} label="Context edit"><div className={e.ok ? "accent" : "err"}>{e.receipt}</div></Box>;
     case "message_opened":

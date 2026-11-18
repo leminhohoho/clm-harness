@@ -4,16 +4,19 @@ import fcntl
 import json
 import os
 import signal
+import re
 import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job"]
+__all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job",
+           "at", "every", "when", "triggers", "cancel"]
 
 
 def _dir() -> Path:
@@ -105,6 +108,91 @@ def focus(minutes: float) -> float | None:
     return until
 
 
+# --- triggers --------------------------------------------------------------
+
+_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def parse_duration(s: str) -> int:
+    """'90s', '30m', '6h', '1h30m', '2d' -> seconds."""
+    if not re.fullmatch(r"(\d+[smhd])+", s) or not (n := sum(int(v) * _UNITS[u] for v, u in re.findall(r"(\d+)([smhd])", s))):
+        raise ValueError(f"bad duration {s!r}: use e.g. 90s, 30m, 6h, 1h30m, 2d")
+    return n
+
+
+def _parse_time(s: str) -> float:
+    t = datetime.fromisoformat(s)
+    if t.tzinfo is None:
+        raise ValueError(f"datetime {s!r} has no UTC offset, e.g. 2026-11-19T09:00+07:00")
+    return t.timestamp()
+
+
+def new_dir(root: Path) -> int:
+    """Allocate the next numeric folder under `root` (mkdir is the lock)."""
+    root.mkdir(parents=True, exist_ok=True)
+    i = max((int(p.name) for p in root.iterdir() if p.name.isdigit()), default=0) + 1
+    while True:
+        try:
+            (root / str(i)).mkdir()
+            return i
+        except FileExistsError:
+            i += 1
+
+
+def _trigger(kind: str, note: str, **spec) -> int:
+    root = _dir() / "triggers"
+    tid = new_dir(root)
+    write_json(root / str(tid) / "spec.json", {"id": tid, "kind": kind, "note": str(note), "created": time.time(), **spec})
+    return tid
+
+
+def at(when: str, note: str) -> int:
+    """Wake once: `when` is a duration ('6h') or an ISO datetime with offset. Returns the trigger id."""
+    ts = time.time() + parse_duration(when) if re.fullmatch(r"[\dsmhd]+", when) else _parse_time(when)
+    if ts <= time.time():
+        raise ValueError(f"{when!r} is in the past")
+    return _trigger("at", note, at=ts)
+
+
+def every(interval: str, note: str, start: str | None = None) -> int:
+    """Wake every `interval`; first at `start` (ISO with offset) or one interval from now."""
+    n = parse_duration(interval)
+    return _trigger("every", note, interval=n, start=_parse_time(start) if start else time.time() + n)
+
+
+def when(cmd: str, note: str, every: str = "5m", timeout: str | None = None) -> int:
+    """Run shell `cmd` every `every`; wake once the first time it exits 0 (or with 'gave up' after `timeout`)."""
+    n = parse_duration(every)
+    deadline = time.time() + parse_duration(timeout) if timeout else None
+    return _trigger("when", note, cmd=str(cmd), interval=n, deadline=deadline)
+
+
+def trigger_list(hdir: Path | None = None) -> list[dict]:
+    """Every readable trigger: spec + backend status. Unreadable folders are skipped."""
+    root = (hdir or _dir()) / "triggers"
+    out = []
+    for d in root.iterdir() if root.is_dir() else []:
+        try:
+            spec = _read_json(d / "spec.json")
+            st = _read_json(d / "status.json") if (d / "status.json").exists() else {}
+            row = {"next": None, "last": None, "fires": 0, "status": "active", "last_exit": None, **spec, **st,
+                   "id": int(d.name)}
+            if row["status"] == "active" and (d / "cancelled").exists():
+                row["status"] = "cancelled"
+            out.append(row)
+        except (OSError, ValueError, TypeError):
+            continue
+    return sorted(out, key=lambda t: t["id"])
+
+
+def cancel(tid: int) -> None:
+    """Cancel a trigger."""
+    d = _dir() / "triggers" / str(tid)
+    if not (d / "spec.json").exists():
+        raise KeyError(tid)
+    (d / "cancelled").touch()
+
+
 # --- jobs ------------------------------------------------------------------
 
 _WRAP = 'sh -c "$0" >"$1/out.log" 2>&1; echo $? >"$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"'
@@ -113,14 +201,7 @@ _WRAP = 'sh -c "$0" >"$1/out.log" 2>&1; echo $? >"$1/exit.tmp"; mv "$1/exit.tmp"
 def start_job(cmd: str, kind: str = "spawn", cwd=None, env: dict | None = None, hdir: Path | None = None, **extra):
     """Start `cmd` as a job in its own session. Returns (id, Popen)."""
     root = (hdir or _dir()) / "jobs"
-    root.mkdir(parents=True, exist_ok=True)
-    jid = max((int(p.name) for p in root.iterdir() if p.name.isdigit()), default=0) + 1
-    while True:
-        try:
-            (root / str(jid)).mkdir()
-            break
-        except FileExistsError:
-            jid += 1
+    jid = new_dir(root)
     jd = (root / str(jid)).resolve()
     p = subprocess.Popen(["sh", "-c", _WRAP, cmd, str(jd)], cwd=cwd, env=env, start_new_session=True,
                          stdin=subprocess.DEVNULL)
@@ -156,6 +237,8 @@ def kill(jid: int) -> None:
 def __getattr__(name):
     if name == "jobs":
         return _jobs()
+    if name == "triggers":
+        return trigger_list()
     raise AttributeError(name)
 
 

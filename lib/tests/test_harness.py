@@ -171,3 +171,58 @@ def test_focus_writes_and_removes_file(hdir):
     assert h.focus(30) > until  # extends
     assert h.focus(0) is None and not (hdir / "focus.json").exists()
     h.focus(0)  # no-op when not focused
+
+
+# --- triggers --------------------------------------------------------------
+
+def _spec(hdir, i):
+    return json.loads((hdir / "triggers" / str(i) / "spec.json").read_text())
+
+
+def test_at_accepts_durations_and_iso(hdir):
+    t = time.time()
+    a = h.at("1h30m", "check loss")
+    s = _spec(hdir, a)
+    assert s["kind"] == "at" and s["note"] == "check loss" and abs(s["at"] - (t + 5400)) < 5
+    b = h.at("2099-01-01T09:00+07:00", "later")
+    assert b == a + 1 and _spec(hdir, b)["at"] == 4070916000
+
+
+def test_trigger_parse_errors(hdir):
+    for bad in ["", "5", "1x", "1h 30m", "-5m"]:
+        with pytest.raises(ValueError):
+            h.at(bad, "n")
+    with pytest.raises(ValueError):
+        h.at("2099-01-01T09:00", "naive")
+    with pytest.raises(ValueError):
+        h.at("2000-01-01T09:00+00:00", "past")
+    with pytest.raises(ValueError):
+        h.when("true", "n", every="0s")
+    assert not (hdir / "triggers").exists() or not any((hdir / "triggers").iterdir())
+
+
+def test_every_and_when_specs(hdir):
+    t = time.time()
+    e = h.every("1d", "daily", start="2099-01-01T09:00+00:00")
+    assert {k: _spec(hdir, e)[k] for k in ("kind", "interval", "start")} == {"kind": "every", "interval": 86400, "start": 4070941200}
+    e2 = h.every("5m", "poll")
+    assert abs(_spec(hdir, e2)["start"] - (t + 300)) < 5
+    w = h.when("test -f x", "ready", timeout="2d")
+    s = _spec(hdir, w)
+    assert s["cmd"] == "test -f x" and s["interval"] == 300 and abs(s["deadline"] - (t + 172800)) < 5
+    assert _spec(hdir, h.when("true", "n", every="10s"))["deadline"] is None
+
+
+def test_triggers_list_and_cancel(hdir):
+    a = h.at("1h", "one")
+    b = h.every("5m", "two")
+    (hdir / "triggers" / "junk").mkdir()
+    (hdir / "triggers" / "9").mkdir()
+    (hdir / "triggers" / "9" / "spec.json").write_text("{broken")
+    ts = h.triggers
+    assert [t["id"] for t in ts] == [a, b] and ts[0]["status"] == "active" and ts[0]["fires"] == 0
+    h.cancel(a)
+    assert (hdir / "triggers" / str(a) / "cancelled").exists()
+    assert h.triggers[0]["status"] == "cancelled"
+    with pytest.raises(KeyError):
+        h.cancel(99)

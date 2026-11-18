@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { chatItems, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
+import { chatItems, fmtSpan, sortTriggers, triggerCols, type Trigger, contextEdits, fileKind, firstIndex, fmtCost, fmtDur, fmtSize, fmtTok, foldDiff, highlightLines, isImage, langOf, mergeEvents, notifyBody, openedIds, parseDelimited, rawUrl, runningJobs, shouldNotify, timeOf, traceCards, type DiffLine, type Ev } from "./derive";
 
 describe("formatters", () => {
   test("tokens", () => {
@@ -235,5 +235,31 @@ describe("focus", () => {
     expect(focusLeft(1000 + 20, 1000_000)).toBe("0m");
     expect(focusLeft(999, 1000_000)).toBeNull();
     expect(focusLeft(null, 1000_000)).toBeNull();
+  });
+});
+
+describe("triggers", () => {
+  const base = { note: "n", created: 0, next: null, last: null, fires: 0, status: "active", last_exit: null };
+  const t = (o: Partial<Trigger> & { id: number; kind: Trigger["kind"] }) => ({ ...base, ...o }) as Trigger;
+
+  test("spans", () => {
+    expect(fmtSpan(45)).toBe("45s");
+    expect(fmtSpan(5400)).toBe("1h 30m");
+    expect(fmtSpan(86400 + 22 * 3600 + 59)).toBe("1d 22h");
+    expect(fmtSpan(86400)).toBe("1d");
+  });
+
+  test("sort: active first, then by next", () => {
+    const rows = [t({ id: 1, kind: "at", status: "done", next: 5 }), t({ id: 2, kind: "at", next: 900 }), t({ id: 3, kind: "every", interval: 60, start: 0, next: 100 })];
+    expect(sortTriggers(rows).map((r) => r.id)).toEqual([3, 2, 1]);
+  });
+
+  test("columns describe schedule and state", () => {
+    const now = 1000;
+    expect(triggerCols(t({ id: 4, kind: "when", cmd: "test -f out/model.pt", interval: 300, deadline: now + 86400 + 22 * 3600, next: now + 60, last_exit: 1 }), now))
+      .toEqual({ schedule: "when test -f out/model.pt", state: "every 5m · gives up in 1d 22h · last exit 1" });
+    expect(triggerCols(t({ id: 2, kind: "every", interval: 300, start: 0, status: "cancelled", next: 2000 }), now).state).toBe("cancelled");
+    expect(triggerCols(t({ id: 5, kind: "every", interval: 86400, start: 0, next: now + 3600, fires: 4 }), now).state).toBe("next in 1h · fired 4×");
+    expect(triggerCols(t({ id: 3, kind: "at", at: 500, status: "done", fires: 1, last: 1220 }), now).state).toMatch(/^done · fired \d\d:\d\d \(late 12m\)$/);
   });
 });

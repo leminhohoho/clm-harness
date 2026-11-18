@@ -275,6 +275,13 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
   .metrics-btn { flex: none; width: 40px; padding: 6px 0; text-align: center; }
 }
 
+/* triggers tab */
+.triggers { padding: 8px max(16px, calc((100% - 1000px) / 2)); }
+.trow { display: grid; grid-template-columns: 3em minmax(8em, 1fr) minmax(8em, 1fr) minmax(10em, 1.5fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.trow > * { min-width: 0; overflow-wrap: anywhere; }
+.trow .tsched { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow.off { opacity: 0.55; }
+
 /* mobile: one pane, list ⇄ agent screen; dialogs become full-screen sheets */
 @media (max-width: 599px) {
   .app { display: block; position: relative; overflow: clip; } /* clip: focus in the off-screen pane can't scroll .app sideways */
@@ -293,6 +300,9 @@ pre.numbered .ln::before { counter-increment: ln; content: counter(ln); display:
   .modal { width: 100%; max-height: none; border-radius: 0; }
   .split, .split.files { grid-template-columns: 1fr; grid-template-rows: 35% 1fr; }
   .side { border-right: none; border-bottom: 1px solid var(--border); }
+  .trow { grid-template-columns: auto 1fr auto; }
+  .trow .tsched, .trow .tstate { grid-column: 2 / 4; }
+  .trow > :last-child { grid-area: 1 / 3; }
   .vrow, .trace .vrow, .live, .composer { padding-inline: 8px; }
 }
 

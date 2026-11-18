@@ -21,6 +21,7 @@ from .loop import Agent
 from .metrics import Metrics
 from .notify import Notifier
 from .outbox import Outbox
+from .triggers import Triggers
 
 log = logging.getLogger("backend")
 PROMPT = Path(__file__).parent / "prompts" / "system.md"
@@ -53,12 +54,14 @@ class Runtime:
                            self.notifier, self.events, self.metrics, budget)
         self.notifier.on_new = self.agent.poke
         self.outbox = Outbox(self.hdir, self.state, self.events)
+        self.triggers = Triggers(self.hdir, self.dir, self.notifier, self.events)
         self.tasks = [asyncio.create_task(self.agent.run_forever()), asyncio.create_task(self.watch())]
 
     async def stop(self) -> None:
         for t in self.tasks:
             t.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.triggers.close()
 
     async def watch(self) -> None:
         while True:
@@ -69,6 +72,7 @@ class Runtime:
             await asyncio.sleep(0.5)
 
     def poll(self) -> None:
+        self.triggers.poll()
         self.executor.poll()
         focus = self.notifier.focus_until()
         if focus != self.metrics.live["focus"]:

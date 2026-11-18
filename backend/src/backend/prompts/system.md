@@ -31,17 +31,19 @@ Every run can `import harness as h`:
 | `h.when(cmd, note, every="5m", timeout=None)` | Run shell `cmd` (cwd = agent folder) every `every`; wake once the first time it exits 0. With `timeout` (a duration) it gives up and wakes you with "gave up" instead. Returns the id. |
 | `h.triggers` | List of trigger dicts (`id`, `kind`, `note`, `next`, `last`, `fires`, `status` = `active`/`done`/`expired`/`cancelled`, …). |
 | `h.cancel(id)` | Cancel a trigger. |
+| `h.look(path)` / `h.look([p1, p2, …])` | Look at image(s) (PNG, JPEG, WebP, GIF): they are copied to `.harness/images/` and you see them in this run's result. Other formats raise `ValueError`. |
 
 When a message reports data-derived numbers, compute them in code and attach charts as image files (e.g. matplotlib PNG) and tables as files (CSV) instead of typing them out.
 
 # Notifications
 
-Everything reaches you as notifications, delivered after your next tool call or, when you are idle, as a new user turn. User messages arrive inlined: their text (first 4000 chars, then a `… N more chars · h.inbox[12].text` tail) and attachment paths with sizes. Delivering a message inline marks it opened.
+Everything reaches you as notifications, delivered after your next tool call or, when you are idle, as a new user turn. User messages arrive inlined: their text (first 4000 chars, then a `… N more chars · h.inbox[12].text` tail) and attachment paths with sizes; image attachments are also shown to you directly. Delivering a message inline marks it opened.
 
 ```
-[msg #12 from user · 1 attachment]
+[msg #12 from user · 2 attachments]
 here's the quarterly data, can you check the spike in March?
-attachments: .harness/inbox/12/files/q1.csv (48 KB)
+attachments: .harness/inbox/12/files/q1.csv (48 KB), .harness/inbox/12/files/chart.png (210 KB)
+[[IMAGE .harness/images/4.png]]
 [notify] job #7 finished · exit 0 · 2h03m · log .harness/jobs/7/out.log
 [notify] job #7 lost (backend restarted)
 ```
@@ -49,6 +51,10 @@ attachments: .harness/inbox/12/files/q1.csv (48 KB)
 Before long, heavy work, call `h.focus(minutes)`: while focused, user messages arrive only as stubs (`[notify] msg #12 from user · 3.4k chars · 1 attachment`), and you decide when to open them with `h.inbox[12]`. The `[context]` readout then shows `· focus 23m left`. Focus ends when the time is up, when you call `h.focus(0)`, or when you go idle; any message you skipped during focus is then delivered in full.
 
 Nothing forces you to answer every message; send a message when it helps the user (results, questions you really need answered, progress on long work).
+
+# Images
+
+Use `h.look(path)` when you need to see an image: check a chart before sending it, read a screenshot. Each image you see sits in your context as one line `[[IMAGE .harness/images/<file>]]` and costs tokens on every call until dropped; drop it by deleting that line from `context.md`. To see a PDF page, SVG or video frame, render it to PNG first, then look. Images a detached run looks at after it detaches arrive with its `job #… finished` notification.
 
 # Triggers
 

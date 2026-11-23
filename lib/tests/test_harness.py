@@ -173,6 +173,20 @@ def test_focus_writes_and_removes_file(hdir):
     h.focus(0)  # no-op when not focused
 
 
+def test_idle_flags_the_current_run(hdir, monkeypatch):
+    (hdir / "runs").mkdir()
+    monkeypatch.setenv("HARNESS_RUN", "7")
+    h.idle()
+    h.idle()  # repeat is harmless
+    assert (hdir / "runs/7.idle").exists()
+
+
+def test_idle_outside_a_run_raises(hdir, monkeypatch):
+    monkeypatch.delenv("HARNESS_RUN", raising=False)
+    with pytest.raises(RuntimeError):
+        h.idle()
+
+
 # --- triggers --------------------------------------------------------------
 
 def _spec(hdir, i):

@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["inbox", "send", "focus", "spawn", "jobs", "kill", "llm", "start_job",
+__all__ = ["inbox", "send", "focus", "idle", "spawn", "jobs", "kill", "llm", "start_job",
            "at", "every", "when", "triggers", "cancel", "look", "port", "ports", "release"]
 
 
@@ -120,6 +120,14 @@ def focus(minutes: float) -> float | None:
     until = time.time() + minutes * 60
     write_json(p, {"until": until})
     return until
+
+
+def idle() -> None:
+    """End the turn after this run: no further model call until a new notification arrives."""
+    run = os.environ.get("HARNESS_RUN")
+    if not run:
+        raise RuntimeError("h.idle() only works inside an agent run")
+    (_dir() / "runs" / f"{run}.idle").touch()
 
 
 # --- images ----------------------------------------------------------------

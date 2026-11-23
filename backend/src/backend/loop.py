@@ -103,7 +103,7 @@ class Agent:
                 self.events.emit("code", code=call.code)
                 self._set("executing")
                 try:
-                    out = (await self.executor.run(call.code)).rstrip()
+                    out = (await self.executor.run(call.code))[0].rstrip()
                 except asyncio.CancelledError:
                     self.messages += [call, Msg("tool", STOPPED)]
                     raise

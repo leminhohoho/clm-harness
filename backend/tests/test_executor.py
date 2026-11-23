@@ -19,15 +19,28 @@ async def test_run_finishes_in_foreground_with_harness_injected(parts):
     (parts.hdir / "inbox/1").mkdir(parents=True)
     (parts.hdir / "inbox/1/message.json").write_text('{"id":1,"text":"t","ts":0,"attachments":[]}')
     e = ex(parts)
-    out = await e.run("import harness as h, os\nprint(h.inbox.unopened(), os.getcwd())\nraise SystemExit(2)")
+    out, _ = await e.run("import harness as h, os\nprint(h.inbox.unopened(), os.getcwd())\nraise SystemExit(2)")
     assert out.startswith("exit 2 · ")
     assert f"[1] {parts.agent.resolve()}" in out
     assert (parts.hdir / "runs/1.py").read_text().startswith("import harness")
     assert meta(parts, 1)["status"] == "finished" and meta(parts, 1)["exit"] == 2
     assert parts.metrics.snapshot()["runs"]["total"] == 1
     assert not parts.notifier.has_pending()
-    assert (await e.run("print('second')")).rstrip().endswith("\nsecond")
+    assert (await e.run("print('second')"))[0].rstrip().endswith("\nsecond")
     assert (parts.hdir / "runs/2.py").exists()
+
+
+async def test_run_reports_idle_when_the_code_calls_h_idle(parts):
+    e = ex(parts)
+    out, idle = await e.run("import harness as h, os\nprint(os.environ['HARNESS_RUN'])\nh.idle()")
+    assert idle and out.rstrip().endswith("\n1") and (parts.hdir / "runs/1.idle").exists()
+    assert (await e.run("print('busy')"))[1] is False
+
+
+async def test_detached_run_is_not_idle_unless_it_called_h_idle_first(parts):
+    e = ex(parts, timeout=1)
+    assert (await e.run("import harness as h, time\ntime.sleep(2)\nh.idle()"))[1] is False
+    assert (await e.run("import harness as h, time\nh.idle()\ntime.sleep(2)"))[1] is True
 
 
 def test_truncate_keeps_head_and_tail():
@@ -39,7 +52,7 @@ def test_truncate_keeps_head_and_tail():
 
 async def test_long_run_detaches_then_notifies(parts):
     e = ex(parts, timeout=1.5)
-    out = await e.run("import time\nprint('started', flush=True)\ntime.sleep(3)\nprint('done')")
+    out, _ = await e.run("import time\nprint('started', flush=True)\ntime.sleep(3)\nprint('done')")
     assert out.startswith("detached as job #1 after 1.5s") and "started" in out
     assert meta(parts, 1)["detached"] is True
     assert parts.metrics.snapshot()["runs"]["detached"] == 1
@@ -134,7 +147,7 @@ async def test_startup_adopts_live_foreground_run_as_detached(parts):
 async def test_look_markers_survive_truncation(parts):
     from PIL import Image
     Image.new("RGB", (3000, 100)).save(parts.agent / "big.png")
-    out = await ex(parts).run("import harness as h\nprint('x' * 20000)\nh.look('big.png')\nprint('y' * 20000)")
+    out, _ = await ex(parts).run("import harness as h\nprint('x' * 20000)\nh.look('big.png')\nprint('y' * 20000)")
     assert "chars omitted" in out and out.endswith("y\n[[IMAGE .harness/images/1.png]]")
     assert out.count("[[IMAGE") == 1
 
@@ -143,7 +156,7 @@ async def test_detached_job_markers_follow_finish_notification(parts):
     from PIL import Image
     Image.new("RGB", (10, 10)).save(parts.agent / "a.png")
     e = ex(parts, timeout=1.5)
-    out = await e.run("import harness as h, time\nh.look('a.png')\ntime.sleep(2.5)\nh.look('a.png')")
+    out, _ = await e.run("import harness as h, time\nh.look('a.png')\ntime.sleep(2.5)\nh.look('a.png')")
     assert out.endswith("[[IMAGE .harness/images/1.png]]")
     assert await until(parts.notifier.has_pending, tick=e.poll)
     note = parts.notifier.deliver()[0]

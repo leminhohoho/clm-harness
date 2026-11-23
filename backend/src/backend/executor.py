@@ -82,12 +82,13 @@ class Executor:
         self.metrics.set(jobs_running=len(self.running - self.fg))
 
     # --- foreground runs ---------------------------------------------------
-    async def run(self, code: str) -> str:
+    async def run(self, code: str) -> tuple[str, bool]:
+        """(result text, whether the run called h.idle() before it finished or detached)."""
         self.runs.mkdir(parents=True, exist_ok=True)
         n = len(list(self.runs.glob("*.py"))) + 1
         (self.runs / f"{n}.py").write_text(code)
-        jid, _ = start_job(f"uv run -q python .harness/runs/{n}.py", kind="run", cwd=self.agent, env=self.env,
-                           hdir=self.hdir, run=n)
+        jid, _ = start_job(f"uv run -q python .harness/runs/{n}.py", kind="run", cwd=self.agent,
+                           env=self.env | {"HARNESS_RUN": str(n)}, hdir=self.hdir, run=n)
         self.known.add(jid)
         self.running.add(jid)
         self.fg.add(jid)
@@ -99,13 +100,16 @@ class Executor:
         except asyncio.CancelledError:
             self._detach(jid)
             raise
+        idle = (self.runs / f"{n}.idle").exists()
         if ex is None:
             self._detach(jid)
-            return f"detached as job #{jid} after {self.timeout:g}s · completion will be notified\n{self._output(jid)}"
-        self.fg.discard(jid)
-        self.running.discard(jid)
-        self._update(jid, status="finished", exit=ex[0], end=ex[1])
-        return f"exit {ex[0]} · {time.time() - t0:.1f}s\n{self._output(jid)}"
+            head = f"detached as job #{jid} after {self.timeout:g}s · completion will be notified"
+        else:
+            self.fg.discard(jid)
+            self.running.discard(jid)
+            self._update(jid, status="finished", exit=ex[0], end=ex[1])
+            head = f"exit {ex[0]} · {time.time() - t0:.1f}s"
+        return f"{head}\n{self._output(jid)}", idle
 
     def _detach(self, jid: int) -> None:
         self.fg.discard(jid)

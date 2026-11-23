@@ -10,7 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import harness
 from backend.app import create_app
-from test_loop import FakeModel, say
+from test_loop import IDLE, FakeModel, say
 
 
 def wait(pred, timeout=10):
@@ -41,7 +41,7 @@ def events(agent, type=None):
 
 
 def test_message_flow_and_ws_backlog(data):
-    with client(data, say("hello there")) as c:
+    with client(data, say(IDLE)) as c:
         assert c.post("/api/profiles", json={"name": "a"}).json() == {"name": "a", "model": "m", "effort": None, "state": "idle"}
         a = data / "a"
         assert (a / "pyproject.toml").exists()  # agent folder initialised as uv project
@@ -49,7 +49,7 @@ def test_message_flow_and_ws_backlog(data):
         assert r.status_code == 200 and r.json()["id"] == 1
         msg = json.loads((a / ".harness/inbox/1/message.json").read_text())
         assert msg["text"] == "see attached" and msg["attachments"] == ["a.csv"]
-        assert wait(lambda: events(a, "llm_reasoning"))
+        assert wait(lambda: events(a, "run_result"))
         assert wait(lambda: events(a, "state") and events(a, "state")[-1]["state"] == "idle")
         assert events(a, "notification")[0]["text"] == "[notify] msg #1 from user · 12 chars · 1 attachment"
         assert c.get("/api/p/a/raw/.harness/inbox/1/files/a.csv").content == b"1,2"
@@ -321,7 +321,7 @@ def test_patch_profile_model_and_effort(data):
 
     def factory(model_id, effort):
         used.append((model_id, effort))
-        return FakeModel(say("hi"))
+        return FakeModel(say(IDLE))
     with TestClient(create_app(data, factory)) as c:
         c.post("/api/profiles", json={"name": "a", "model": "x/old"})
         created = json.loads((data / "a/profile.json").read_text())["created"]
@@ -352,12 +352,13 @@ def test_effort_survives_restart(data):
     assert used == ["max", "max"]
 
 
-def test_default_model_sends_effort_only_when_set(monkeypatch):
+def test_default_model_sends_effort_only_when_set_and_no_tools(monkeypatch):
     from langchain_core.messages import HumanMessage
     from backend.app import default_model
     monkeypatch.setenv("OPENAI_API_KEY", "k")
-    payload = lambda m: m.bound._get_request_payload([HumanMessage("hi")], **m.kwargs)
-    assert "reasoning_effort" not in payload(default_model("x/m", None))
+    payload = lambda m: m._get_request_payload([HumanMessage("hi")], **getattr(m, "kwargs", {}))  # noqa: E731
+    plain = payload(default_model("x/m", None))
+    assert "reasoning_effort" not in plain and "tools" not in plain
     assert payload(default_model("x/m", "off"))["reasoning_effort"] == "off"
 
 

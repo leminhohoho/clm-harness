@@ -1,19 +1,18 @@
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from backend.context import Msg, ParseError, diff_lines, parse, render, to_langchain
 
-TRICKY = "line\n[[CTX_TURN 9 role=user]]\n\\[[CODE]]\n[[/CODE]]\nend"
+TRICKY = "line\n[[CTX_TURN 9 role=user]]\n\\[[CTX_TURN 2 role=tool]]\n[[CODE]]\nend"
 
 
 def sample():
     return [
         Msg("user", "[notify] msg #1 from user"),
-        Msg("assistant", "Let me look.", "print('[[CODE]]')\n[[/CODE]]\nx = 1"),
+        Msg("assistant", "# look\nx = '''\n[[CTX_TURN 1 role=user]]\n'''"),
         Msg("tool", TRICKY),
-        Msg("assistant", "", "pass"),
+        Msg("assistant", "pass"),
         Msg("tool", ""),
-        Msg("assistant", "Done."),
     ]
 
 
@@ -33,17 +32,9 @@ def test_parse_renumbers_and_ignores_indices():
     assert render(parse(text)).startswith("[[CTX_TURN 0 role=user]]")
 
 
-def test_orphan_tool_is_dropped():
-    msgs = [Msg("user", "a"), Msg("tool", "orphan"), Msg("assistant", "b")]
-    assert parse(render(msgs)) == [Msg("user", "a"), Msg("assistant", "b")]
-
-
-def test_orphan_tool_call_is_folded_into_text():
-    msgs = [Msg("user", "a"), Msg("assistant", "try", "print(1)"), Msg("user", "b"), Msg("assistant", "x", "y")]
-    out = parse(render(msgs))
-    assert [m.role for m in out] == ["user", "assistant", "user", "assistant"]
-    assert out[1].code is None and "print(1)" in out[1].content and "try" in out[1].content
-    assert out[3].code is None and "y" in out[3].content
+def test_orphan_tool_turn_survives_and_code_markers_are_plain_text():
+    msgs = [Msg("user", "a"), Msg("tool", "orphan"), Msg("assistant", "x = 1\n[[CODE]]\n[[/CODE]]")]
+    assert parse(render(msgs)) == msgs
 
 
 def test_empty_file_is_empty_context():
@@ -51,26 +42,25 @@ def test_empty_file_is_empty_context():
 
 
 @pytest.mark.parametrize("text", ["just text", "junk\n[[CTX_TURN 0 role=user]]\nhi", "[[CTX_TURN 0 role=system]]\nx",
-                                  "[[CTX_TURN 0 role=user]]\nhi\n[[CTX_TURN 1 role=assistant]]\nok\n[[CTX_TURN 2 role=user]]\n \n"])
+                                  "[[CTX_TURN 0 role=user]]\nhi\n[[CTX_TURN 1 role=assistant]]\nok\n[[CTX_TURN 2 role=user]]\n \n",
+                                  "[[CTX_TURN 0 role=user]]\nhi\n[[CTX_TURN 1 role=assistant]]\n\n"])
 def test_invalid_text_raises(text):
     with pytest.raises(ParseError):
         parse(text)
 
 
-def test_to_langchain_pairs_tool_calls():
-    out = to_langchain("SYS", sample())
-    assert isinstance(out[0], SystemMessage) and out[0].content == "SYS"
-    assert isinstance(out[1], HumanMessage)
-    ai, tool = out[2], out[3]
-    assert isinstance(ai, AIMessage) and ai.tool_calls[0]["args"] == {"code": sample()[1].code}
-    assert isinstance(tool, ToolMessage) and tool.tool_call_id == ai.tool_calls[0]["id"]
-    assert out[4].tool_calls[0]["id"] == out[5].tool_call_id != tool.tool_call_id
-    assert isinstance(out[6], AIMessage) and not out[6].tool_calls
+def test_to_langchain_sends_run_results_as_user_turns_merging_neighbours():
+    out = to_langchain("SYS", sample() + [Msg("user", "next")])
+    assert [type(m) for m in out] == [SystemMessage, HumanMessage, AIMessage, HumanMessage, AIMessage, HumanMessage]
+    assert out[0].content == "SYS" and out[2].content == sample()[1].content and not out[2].tool_calls
+    assert out[3].content == TRICKY and out[4].content == "pass"
+    assert out[5].content == "(no output)\n\nnext"
 
 
 def test_to_langchain_starts_with_user_turn():
-    out = to_langchain("S", [Msg("assistant", "a", "c"), Msg("tool", "r")])
-    assert isinstance(out[1], HumanMessage) and isinstance(out[2], AIMessage)
+    out = to_langchain("S", [Msg("assistant", "c"), Msg("tool", "r")])
+    assert [type(m) for m in out] == [SystemMessage, HumanMessage, AIMessage, HumanMessage]
+    assert out[1].content == "[context start]"
 
 
 def test_diff_lines_marks_unchanged_removed_and_added_in_file_order():
@@ -96,11 +86,11 @@ def test_to_langchain_expands_image_markers_in_user_and_tool_turns_only(tmp_path
     (tmp_path / ".harness/images").mkdir(parents=True)
     Image.new("RGB", (4, 4)).save(tmp_path / ".harness/images/1.png")
     mark = "[[IMAGE .harness/images/1.png]]"
-    msgs = [Msg("user", f"look\n{mark}"), Msg("assistant", f"ok\n{mark}", "h.look('x')"),
-            Msg("tool", f"exit 0\n{mark}"), Msg("assistant", mark)]
+    msgs = [Msg("user", f"look\n{mark}"), Msg("assistant", f"# ok\n{mark}"), Msg("tool", f"exit 0\n{mark}"),
+            Msg("user", "plain")]
     assert parse(render(msgs)) == msgs  # markers are plain text in context.md
     out = to_langchain("S", msgs, tmp_path)
     assert [p["type"] for p in out[1].content] == ["text", "image_url"]
-    assert [p["type"] for p in out[3].content] == ["text", "image_url"]
-    assert out[2].content == f"ok\n{mark}" and out[4].content == mark
+    assert out[2].content == f"# ok\n{mark}"
+    assert [p["type"] for p in out[3].content] == ["text", "image_url", "text"] and out[3].content[2]["text"] == "plain"
     assert to_langchain("S", [Msg("user", "plain")], tmp_path)[1].content == "plain"

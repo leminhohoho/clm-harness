@@ -20,13 +20,6 @@ from .context import diff_lines
 from .notify import msg_stub, reply_stub
 from .profiles import Profiles, Runtime
 
-TOOL = {"type": "function", "function": {
-    "name": "python",
-    "description": "Run Python code as a fresh `uv run` process in the agent folder (`import harness as h`). "
-                   "Returns exit code, duration and output, or a job id if it detaches after the foreground limit.",
-    "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "Python source"}},
-                   "required": ["code"]},
-}}
 FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash"
 Level = Literal["off", "low", "medium", "high", "xhigh", "max"]  # what the gateway accepts as reasoning_effort
 Effort = Level | None  # None: send nothing, the model's own default
@@ -35,7 +28,7 @@ Effort = Level | None  # None: send nothing, the model's own default
 def default_model(model_id: str, effort: str | None):
     from langchain_openai import ChatOpenAI
     return ChatOpenAI(model=model_id, base_url=os.environ.get("OPENAI_BASE_URL"), reasoning_effort=effort,
-                      api_key=os.environ.get("OPENAI_API_KEY"), timeout=600, max_retries=2).bind_tools([TOOL])
+                      api_key=os.environ.get("OPENAI_API_KEY"), timeout=600, max_retries=2)
 
 
 def gateway(path: str, body: dict | None = None, timeout: float = 10):

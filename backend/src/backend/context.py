@@ -4,15 +4,14 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pathlib import Path
 
 from . import images
 
-ROLES = ("user", "assistant", "tool")
+ROLES = ("user", "assistant", "tool")  # assistant: code the agent ran; tool: that run's result
 _HEADER = re.compile(r"^\[\[CTX_TURN \d+ role=(\w+)\]\][ \t]*$\n?", re.M)
-_CODE = re.compile(r"\A(.*?)\n?^\[\[CODE\]\]\n(.*)\n\[\[/CODE\]\]\Z", re.S | re.M)
-_MARK = r"\[\[(?:CTX_TURN|/?CODE\]\])"
+_MARK = r"\[\[CTX_TURN"
 
 
 class ParseError(ValueError):
@@ -23,12 +22,9 @@ class ParseError(ValueError):
 class Msg:
     role: str
     content: str
-    code: str | None = None  # assistant only: the python tool call
 
     def __post_init__(self):
         self.content = self.content.strip("\n")
-        if self.code is not None:
-            self.code = self.code.strip("\n")
 
 
 def _esc(s: str) -> str:
@@ -40,17 +36,7 @@ def _unesc(s: str) -> str:
 
 
 def render(msgs: list[Msg]) -> str:
-    out = []
-    for i, m in enumerate(msgs):
-        body = _esc(m.content)
-        if m.code is not None:
-            body = f"{body}\n[[CODE]]\n{_esc(m.code)}\n[[/CODE]]".lstrip("\n")
-        out.append(f"[[CTX_TURN {i} role={m.role}]]\n{body}\n")
-    return "\n".join(out)
-
-
-def _fold(m: Msg) -> Msg:
-    return Msg("assistant", f"{m.content}\n\n```python\n{m.code}\n```".strip("\n"))
+    return "\n".join(f"[[CTX_TURN {i} role={m.role}]]\n{_esc(m.content)}\n" for i, m in enumerate(msgs))
 
 
 def parse(text: str) -> list[Msg]:
@@ -62,22 +48,10 @@ def parse(text: str) -> list[Msg]:
         if role not in ROLES:
             raise ParseError(f"unknown role {role!r} (expected user, assistant or tool)")
         body = body.strip("\n")
-        if role == "user" and not body.strip():
-            raise ParseError("empty user turn (the model API rejects empty user messages)")
-        m = _CODE.match(body) if role == "assistant" else None
-        msgs.append(Msg(role, _unesc(m[1]), _unesc(m[2])) if m else Msg(role, _unesc(body)))
-    # keep a valid chat sequence: fold unanswered tool calls, drop orphan tool results
-    res: list[Msg] = []
-    for m in msgs:
-        open_call = bool(res) and res[-1].role == "assistant" and res[-1].code is not None
-        if m.role == "tool" and not open_call:
-            continue
-        if open_call and m.role != "tool":
-            res[-1] = _fold(res[-1])
-        res.append(m)
-    if res and res[-1].code is not None:
-        res[-1] = _fold(res[-1])
-    return res
+        if role != "tool" and not body.strip():
+            raise ParseError(f"empty {role} turn (the model API rejects empty messages)")
+        msgs.append(Msg(role, _unesc(body)))
+    return msgs
 
 
 def tokens(text: str, base: Path | None = None) -> int:
@@ -97,19 +71,24 @@ def diff_lines(before: str, after: str) -> list[dict]:
     return out
 
 
+def _parts(c: str | list[dict]) -> list[dict]:
+    return [{"type": "text", "text": c}] if isinstance(c, str) else c
+
+
 def to_langchain(system: str, msgs: list[Msg], base: Path | None = None) -> list[BaseMessage]:
-    """`base` = agent folder: image markers in user/tool turns become image parts (None: left as text)."""
+    """User and tool turns are human messages, assistant turns AI messages; neighbours of one kind are merged
+    (strict APIs reject consecutive same-role messages). `base` = agent folder: image markers in user/tool turns
+    become image parts (None: left as text)."""
     expand = (lambda s: images.parts(s, base)) if base else (lambda s: s)
     out: list[BaseMessage] = [SystemMessage(system)]
-    if not msgs or msgs[0].role != "user":
+    if not msgs or msgs[0].role == "assistant":
         out.append(HumanMessage("[context start]"))
-    for i, m in enumerate(msgs):
-        if m.role == "user":
-            out.append(HumanMessage(expand(m.content)))
-        elif m.role == "tool":
-            out.append(ToolMessage(expand(m.content or "(no output)"), tool_call_id=f"call_{i - 1}"))
-        elif m.code is not None:
-            out.append(AIMessage(m.content, tool_calls=[{"name": "python", "args": {"code": m.code}, "id": f"call_{i}"}]))
+    for m in msgs:
+        msg = AIMessage(m.content) if m.role == "assistant" else HumanMessage(expand(m.content or "(no output)"))
+        if type(out[-1]) is not type(msg):
+            out.append(msg)
+        elif isinstance(prev := out[-1].content, str) and isinstance(msg.content, str):
+            out[-1] = type(msg)(f"{prev}\n\n{msg.content}")
         else:
-            out.append(AIMessage(m.content))
+            out[-1] = type(msg)(_parts(prev) + _parts(msg.content))
     return out

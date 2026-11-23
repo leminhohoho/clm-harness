@@ -1,6 +1,7 @@
 """Agent loop: idle → thinking (LLM call) → executing (run) → … → idle. Woken only by notifications."""
 
 import asyncio
+import re
 import time
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from .metrics import Metrics
 from .notify import Notifier
 
 STOPPED = "[stopped by user] the run continues as a background job; its completion will be notified"
+EMPTY = "[empty reply] nothing was run; reply with Python code only, and call h.idle() to end the turn"
+_FENCE = re.compile(r"\A```(?:python|py)?[ \t]*\n(.*?)\n?```\Z", re.S)
 
 
 def fmt_tok(n: int) -> str:
@@ -21,6 +24,12 @@ def _text(content) -> str:
     if isinstance(content, str):
         return content.strip()
     return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content).strip()
+
+
+def unfence(text: str) -> str:
+    """A reply that is one fenced block → its code; anything else is run as is."""
+    m = _FENCE.match(text)
+    return m[1].strip("\n") if m else text
 
 
 class Agent:
@@ -92,28 +101,21 @@ class Agent:
             u = resp.usage_metadata or {}
             self.metrics.usage("main", self.model_name, u.get("input_tokens", 0), u.get("output_tokens", 0),
                                (u.get("input_token_details") or {}).get("cache_read", 0) or 0, time.time() - t)
-            text = _text(resp.content)
-            if text:
-                self.events.emit("llm_reasoning", text=text)
-            if not resp.tool_calls and not resp.invalid_tool_calls:
-                self.messages.append(Msg("assistant", text))
-                return
-            if resp.tool_calls:
-                call = Msg("assistant", text, resp.tool_calls[0]["args"].get("code", ""))
-                self.events.emit("code", code=call.code)
-                self._set("executing")
-                try:
-                    out = (await self.executor.run(call.code))[0].rstrip()
-                except asyncio.CancelledError:
-                    self.messages += [call, Msg("tool", STOPPED)]
-                    raise
-                self.events.emit("run_result", output=out)
-            else:  # unparseable arguments: tell the agent instead of silently idling
-                bad = resp.invalid_tool_calls[0]
-                call = Msg("assistant", text, str(bad.get("args") or ""))
-                out = (f"[invalid tool call] arguments could not be parsed ({bad.get('error') or 'invalid JSON'}); "
-                       'nothing was run. Call python with JSON arguments {"code": "<source>"}.')
-                self.events.emit("error", text=out)
+            code = unfence(_text(resp.content))
+            if not code:  # no assistant turn: an empty message body is rejected by the gateway
+                self.events.emit("error", text=EMPTY)
+                self.messages.append(Msg("tool", EMPTY))
+                continue
+            call = Msg("assistant", code)
+            self.events.emit("code", code=code)
+            self._set("executing")
+            try:
+                out, idle = await self.executor.run(code)
+            except asyncio.CancelledError:
+                self.messages += [call, Msg("tool", STOPPED)]
+                raise
+            out = out.rstrip()
+            self.events.emit("run_result", output=out)
             receipt = self._sync_edit()
             self.messages.append(call)
             # the run's output is a tool turn: count it apart so its image markers are not read as assistant text
@@ -121,10 +123,13 @@ class Agent:
             body = f"{out}\n\n[context] {fmt_tok(n)} / {fmt_tok(self.budget)} tokens ({100 * n // self.budget}%)"
             if until := self.notifier.focus_until():
                 body += f" · focus {int(until - time.time()) // 60}m left"
-            body += "".join(f"\n{s}" for s in self.notifier.deliver())
+            if not idle:  # going idle leaves notifications pending: they wake the agent as a new user turn
+                body += "".join(f"\n{s}" for s in self.notifier.deliver())
             if receipt:
                 body += f"\n{receipt}"
             self.messages.append(Msg("tool", body))
+            if idle:
+                return
 
     def _sync_edit(self) -> str:
         """If the agent edited context.md during the run, adopt it (or reject it if unparseable)."""
